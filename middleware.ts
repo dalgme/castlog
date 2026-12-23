@@ -1,8 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { installRuntimeLog } from "@/lib/monitoring/runtime-log";
 import { updateSession } from "@/lib/supabase/middleware";
 import { PUBLIC_LINK_PATHS } from "@/lib/routing/reserved-slugs";
 import { isTenantSlugSegment } from "@/lib/routing/slug";
+
+// 미들웨어가 남기는 로그도 자체 DB에 보관한다
+installRuntimeLog("middleware");
 
 /**
  * 인증 없이 접근 가능한 공개 경로 prefix.

@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasSupabaseEnv } from "@/lib/supabase/env";
 import { normalizeKrMobileE164 } from "@/lib/auth/phone";
+import { recordLoginAttempt } from "@/lib/monitoring/login-attempts";
 import {
   expertOtpSchema,
   expertPhoneSchema,
@@ -138,6 +139,13 @@ export async function verifyExpertOtp(
     phone,
     token: parsed.data.token,
     type: "sms",
+  });
+  await recordLoginAttempt({
+    identifier: phone,
+    method: "sms_otp",
+    success: !error && Boolean(data.user),
+    userId: data.user?.id,
+    reason: error?.code,
   });
 
   if (error || !data.user) {

@@ -65,7 +65,8 @@ export default async function MonitoringPage() {
       <p className="max-w-2xl text-sm text-muted-foreground">
         기업별로 모니터링 창을 열면 사용자 테스트 동안의 활동·에러가 수집되고,
         그 기업의 챗봇이 테스트 지원 모드로 바뀝니다. 창은 설정한 시간이 지나면
-        저절로 닫히므로 끄는 것을 잊어도 상시 수집이 되지 않습니다.
+        저절로 닫히므로 끄는 것을 잊어도 상시 수집이 되지 않습니다. 창이 닫힌
+        동안의 화면 오류는 사용자·기업 정보 없이 서버 기록에만 남습니다.
       </p>
 
       <div className="overflow-x-auto rounded-xl border bg-card">

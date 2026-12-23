@@ -10,6 +10,7 @@ import {
   tenantIdFromUser,
 } from "@/lib/auth/tenant";
 import { isMonitorActive } from "@/lib/monitoring/flags";
+import { writeRuntimeLog } from "@/lib/monitoring/runtime-log";
 import { maskRrnInText } from "@/lib/crypto/rrn-mask";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ export const dynamic = "force-dynamic";
  * - 테넌트는 **JWT에서만** 읽는다(§3). 요청 본문의 테넌트 지정은 받지 않는다.
  * - 그 테넌트의 모니터링 창(feature_flags.monitor_until)이 열려 있을 때만
  *   기록한다 — 상시 수집이 아니라 테스트 세션 계측이다.
+ * - 창이 닫혀 있어도 오류 자체는 서버 로그(runtime_logs)에 남긴다. 이때는
+ *   누가·어느 회사인지 싣지 않는다 (2026-12-23 — 로그 자체 보관).
  * - 분당 상한(테넌트당)으로 에러 루프·장난 호출이 테이블을 채우는 것을 막는다.
  * - 응답은 항상 동일(202) — 기록 여부를 밖에서 구분할 수 없게 한다.
  */
@@ -88,7 +91,19 @@ export async function POST(request: Request) {
     .select("feature_flags")
     .eq("id", tenantId)
     .maybeSingle();
-  if (!tenant || !isMonitorActive(tenant.feature_flags)) return accepted();
+  if (!tenant || !isMonitorActive(tenant.feature_flags)) {
+    writeRuntimeLog(
+      "error",
+      "browser",
+      maskSensitive(
+        [parsed.message, parsed.digest && `digest=${parsed.digest}`, parsed.stack?.split("\n").slice(0, 5).join("\n")]
+          .filter(Boolean)
+          .join("\n")
+      ),
+      parsed.path ?? null
+    );
+    return accepted();
+  }
 
   const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
   const [{ count: tenantCount }, { count: userCount }] = await Promise.all([

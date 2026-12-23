@@ -18,7 +18,7 @@ export default function Error({
 }) {
   useEffect(() => {
     console.error(error);
-    // 모니터링 창이 열린 테넌트만 서버가 기록한다 — 조건 없이 보고
+    // 무엇을 남길지는 서버가 정한다(app/api/client-errors) — 조건 없이 보고
     reportClientError(error, "client");
   }, [error]);
 

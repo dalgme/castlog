@@ -24,6 +24,8 @@ const nextConfig = {
   // X-Powered-By 노출 제거(스택 핑거프린팅 축소).
   poweredByHeader: false,
   experimental: {
+    // instrumentation.ts — 서버 로그를 자체 DB에 남긴다 (lib/monitoring/runtime-log.ts)
+    instrumentationHook: true,
     serverActions: {
       // 서류 업로드(서버 액션 FormData) 상한 — 파일별 상한은 서버에서 별도 검증
       bodySizeLimit: "12mb",
