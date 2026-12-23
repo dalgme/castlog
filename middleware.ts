@@ -61,6 +61,7 @@ function isUnderPath(pathname: string, base: string): boolean {
 }
 
 export async function middleware(request: NextRequest) {
+  if (request.nextUrl.pathname.includes("log-selftest")) console.warn("[selftest] middleware warn");
   // 1) 세션 갱신 (만료 토큰 리프레시)
   const { response, user, configured } = await updateSession(request);
 
