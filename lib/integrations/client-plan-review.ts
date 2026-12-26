@@ -208,9 +208,8 @@ export async function buildPlanSnapshot(
     const schedule = scheduleFromRow(s, dates.get(s.id) ?? []);
     return {
       slotId: s.id,
-      slotLabel: `${s.slot_date}${s.period_end_date && s.period_end_date !== s.slot_date ? `~${s.period_end_date}` : ""}${
-        s.session_name ? ` ${s.session_name}` : ""
-      }`,
+      // 발주처에게는 '세션명'으로 보인다 — 날짜는 일정 줄에 따로 있다 (기획 지시 2026-12-26)
+      slotLabel: s.session_name?.trim() || roleTypeLabel(s.role_type) || s.slot_date,
       scheduleText: describeSchedule(schedule, { withYear: true }),
       locationName: s.location_name,
       roleText: [roleTypeLabel(s.role_type), s.role_description].filter(Boolean).join(" · ") || null,
@@ -245,10 +244,11 @@ export function composeClientReviewMail(params: {
   const greeting =
     params.greeting?.trim() ||
     `${params.recipientName ? `${params.recipientName}님, ` : ""}안녕하세요. ${params.tenantName}입니다.\n「${params.projectName}」의 섭외 후보 계획을 보내 드립니다. 세션별 후보를 확인하시고 요청사항을 회신해 주시면 반영하여 섭외를 진행하겠습니다.`;
+  // 세션명 — 일정 · 후보 수 (·메모). 세션명 앞에 날짜를 붙이지 않는다 (기획 지시 2026-12-26)
   const sessionLines = params.sessions
     .map(
       (s, i) =>
-        `${i + 1}. ${s.slotLabel}${s.scheduleText && s.scheduleText !== s.slotLabel ? ` — ${s.scheduleText}` : ""} · 후보 ${s.candidateCount}명${
+        `${i + 1}. ${s.slotLabel}${s.scheduleText ? ` — ${s.scheduleText}` : ""} · 후보 ${s.candidateCount}명${
           s.staffMemo ? `\n   메모: ${s.staffMemo}` : ""
         }`
     )
@@ -258,13 +258,10 @@ export function composeClientReviewMail(params: {
     tenantName: params.tenantName,
     heading: `${params.projectName} 섭외계획 ${roundLabel}`,
     greeting,
+    // 표는 행사명 · 세션 두 줄만 (기획 지시 2026-12-26). 회차 표기는 머리글에 있다
     rows: [
       { label: "행사명", value: params.projectName, emphasis: "strong" },
-      ...(params.clientName ? [{ label: "발주처", value: params.clientName }] : []),
-      ...(params.periodText ? [{ label: "기간", value: params.periodText }] : []),
-      { label: "검토 대상", value: `세션 ${params.sessions.length}개` },
       { label: "세션", value: sessionLines },
-      ...(params.round > 1 ? [{ label: "구분", value: `${roundLabel} — 이전 회신을 반영해 보완한 계획입니다.`, emphasis: "deadline" as const }] : []),
     ],
     paragraphs:
       params.method === "pdf"
@@ -290,9 +287,7 @@ export function composeClientReviewMail(params: {
     greeting,
     "",
     `· 행사명: ${params.projectName}`,
-    params.clientName ? `· 발주처: ${params.clientName}` : null,
-    params.periodText ? `· 기간: ${params.periodText}` : null,
-    `· 검토 대상: 세션 ${params.sessions.length}개`,
+    `· 세션:`,
     sessionLines,
     "",
     ...(spec.paragraphs ?? []),
