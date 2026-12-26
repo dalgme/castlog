@@ -5,7 +5,6 @@ import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
 import type { TablesUpdate } from "@/lib/supabase/database.types";
-import { gradeRank, isUserGrade } from "@/lib/auth/grades";
 import {
   isChecklistKind,
   kstToday,
@@ -829,7 +828,7 @@ export type PlannedDueResult =
 
 /**
  * 마감일 계획 (기획 04·06): 정한 당일에는 자유 수정, 다음날부터는 변경 일자·사유
- * 팝업이 필수. 사유는 참고사항 아래 변경 이력으로 기록된다 (기획 07).
+ * 팝업이 필수. 상급자 확인 없이 바로 바뀌고(개정 2026-12-26), 사유는 참고사항란에 그대로 보인다.
  */
 export async function setPlannedDue(
   itemId: string,
@@ -883,7 +882,11 @@ export async function setPlannedDue(
   return { ok: true };
 }
 
-/** 변경 사유 수정 — 상급자가 열어 본 뒤에는 그 상급자만 (기획 07) */
+/**
+ * 변경 사유 수정 — 프로젝트 팀원이면 누구나 (개정 2026-12-26: 상급자 확인 절차 폐지).
+ * 종전에는 상급자가 열어 본 뒤 그 상급자만 고칠 수 있었다. 확인 없이 변경하되 사유는 남기고,
+ * 참고사항란에 그대로 보여 준다.
+ */
 export async function updateDueChangeReason(changeId: string, reason: string): Promise<Result> {
   if (!uuid.safeParse(changeId).success) return { ok: false, error: "대상을 확인할 수 없습니다." };
   const trimmed = reason.trim();
@@ -891,20 +894,11 @@ export async function updateDueChangeReason(changeId: string, reason: string): P
   const supabase = createClient();
   const { data: ch } = await supabase
     .from("project_checklist_due_changes")
-    .select("id, item_id, project_id, reason, changed_by, opened_by")
+    .select("id, item_id, project_id, reason, changed_by")
     .eq("id", changeId).maybeSingle();
   if (!ch) return { ok: false, error: "변경 이력을 찾을 수 없습니다." };
   const gate = await requireProjectTeam(ch.project_id);
   if (!gate.ok) return gate;
-  const me = gate.actor.userId;
-  if (ch.opened_by ? ch.opened_by !== me : ch.changed_by !== me) {
-    return {
-      ok: false,
-      error: ch.opened_by
-        ? "상급자가 확인한 변경 사유는 그 상급자만 수정할 수 있습니다 (규칙)."
-        : "변경 사유는 작성자 본인만 수정할 수 있습니다 (규칙).",
-    };
-  }
   const { error } = await supabase
     .from("project_checklist_due_changes").update({ reason: trimmed }).eq("id", changeId);
   if (error) return { ok: false, error: SYSTEM_FAIL };
@@ -916,35 +910,6 @@ export async function updateDueChangeReason(changeId: string, reason: string): P
   });
   revalidate();
   return { ok: true };
-}
-
-/**
- * 상급자 열람 표시 — 이 프로젝트의 변경 사유 중 아직 열리지 않은 것을, 작성자보다
- * 직급이 높은 열람자가 처음 볼 때 '오픈'으로 기록한다. 화면이 열릴 때 호출된다.
- */
-export async function acknowledgeDueChanges(
-  projectId: string
-): Promise<{ ok: true; opened: number } | { ok: false; error: string }> {
-  if (!uuid.safeParse(projectId).success) return { ok: false, error: "대상을 확인할 수 없습니다." };
-  const gate = await requireTenantStaff();
-  if (!gate.ok) return gate;
-  const myGrade = isUserGrade(gate.actor.grade) ? gate.actor.grade : null;
-  if (!myGrade) return { ok: true, opened: 0 };
-  const supabase = createClient();
-  const { data: open } = await supabase
-    .from("project_checklist_due_changes")
-    .select("id, changed_by, changed_by_grade")
-    .eq("project_id", projectId).is("opened_by", null);
-  const targets = (open ?? []).filter(
-    (c) => c.changed_by !== gate.actor.userId && isUserGrade(c.changed_by_grade) && gradeRank(myGrade) > gradeRank(c.changed_by_grade)
-  );
-  if (targets.length === 0) return { ok: true, opened: 0 };
-  const { data: updated } = await supabase
-    .from("project_checklist_due_changes")
-    .update({ opened_by: gate.actor.userId, opened_at: new Date().toISOString() })
-    .in("id", targets.map((t) => t.id)).is("opened_by", null)
-    .select("id");
-  return { ok: true, opened: updated?.length ?? 0 };
 }
 
 function toLogRows(

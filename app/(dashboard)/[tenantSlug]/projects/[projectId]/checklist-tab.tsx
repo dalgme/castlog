@@ -21,7 +21,6 @@ export async function ChecklistTab({
   tenantSlug,
   tenantId,
   project,
-  viewerUserId,
   viewerName,
   canEdit,
 }: {
@@ -37,7 +36,6 @@ export async function ChecklistTab({
     executor_org: string | null;
     dday_date: string | null;
   };
-  viewerUserId: string;
   viewerName: string;
   canEdit: boolean;
 }) {
@@ -127,7 +125,7 @@ export async function ChecklistTab({
       : Promise.resolve({ data: [] as never[] }),
     supabase
       .from("project_checklist_due_changes")
-      .select("id, item_id, changed_on, prev_due_on, new_due_on, reason, changed_by, opened_by")
+      .select("id, item_id, changed_on, prev_due_on, new_due_on, reason, changed_by")
       .eq("project_id", project.id)
       .order("created_at", { ascending: true }),
   ]);
@@ -144,8 +142,6 @@ export async function ChecklistTab({
       reason: ch.reason,
       changedById: ch.changed_by,
       changedByName: ch.changed_by ? (nameById.get(ch.changed_by) ?? null) : null,
-      openedById: ch.opened_by,
-      openedByName: ch.opened_by ? (nameById.get(ch.opened_by) ?? null) : null,
     });
     changesByItem.set(ch.item_id, list);
   }
@@ -213,7 +209,6 @@ export async function ChecklistTab({
       templates={templates}
       typedSubcategories={typedSubcategories}
       canEdit={canEdit}
-      myUserId={viewerUserId}
       today={kstToday()}
     />
   );
