@@ -26,11 +26,11 @@ export type StaffOption = { id: string; name: string };
 type Cell = { userId: string; percentage: string; roleLabel: string };
 
 /**
- * 대표이사·상무이사 열 — 종전(2026-09-21)에는 직급에서 자동으로 채워 고를 수 없었다.
- * 개정 2026-12-26: 다른 열과 같이 **고르거나 비울 수 있다**. 직급은 저장분이 없을 때의 기본값일 뿐이다
- * (렛츠 보고 — 상무이사 자리에 다른 이름이 고정돼 바꿀 수 없었다).
+ * 대표이사·상무이사 열 — **불변의 필수 열** (기획 확정 2026-12-26). 사람을 고르지 않는다.
+ * 회사 직급명(positions: 대표 / 상무이사)에서 자동으로 채워지며, 설정이 바뀌면 그에 따라 바뀐다.
+ * 참여율은 0%로 둘 수 있다.
  */
-function isGradeDefaultSlot(key: ContributionSlotKey): boolean {
+function isFixedSlot(key: ContributionSlotKey): boolean {
   return key === "ceo" || key === "director";
 }
 
@@ -63,7 +63,7 @@ export function ProjectClosing({
   staff: StaffOption[];
   /** 저장된 열 (없으면 빈 표 + 기본 사람) */
   initialRows: ContributionSlotRow[];
-  /** 열별 기본 사람 — 회사 직급명(대표/상무이사), PL/PM/부PM/담당 배정에서 (저장분이 없을 때만) */
+  /** 열별 기본 사람 — 대표이사·상무이사는 회사 직급명에서(항상 고정), PL/PM/부PM/담당은 배정에서(저장분이 없을 때만) */
   defaults: Partial<Record<ContributionSlotKey, string>>;
   confirmedAt: string | null;
   confirmedByName: string | null;
@@ -84,8 +84,8 @@ export function ProjectClosing({
       const row = stored.get(key);
       out[key] = row
         ? {
-            // 저장된 사람이 우선 — 대표·이사 열도 고른 대로 (개정 2026-12-26)
-            userId: row.userId,
+            // 대표이사·상무이사 열은 회사 직급에서 오는 고정 사람 — 저장분보다 설정이 우선 (기획 확정 2026-12-26)
+            userId: isFixedSlot(key) ? (defaults[key] ?? "") : row.userId,
             percentage: row.percentage > 0 ? String(row.percentage) : "",
             roleLabel: row.roleLabel ?? "",
           }
@@ -316,17 +316,23 @@ export function ProjectClosing({
               </td>
               {CONTRIBUTION_SLOT_KEYS.map((key) => (
                 <td key={key} className="border px-1 py-1">
-                  {editable ? (
+                  {isFixedSlot(key) ? (
+                    <div
+                      className={cn("px-1 py-1 text-center", NAME_CLASS)}
+                      title="회사 직급(대표 / 상무이사)에서 자동으로 채워지는 고정 열입니다. 참여율은 0%로 둘 수 있습니다."
+                    >
+                      {staff.find((s) => s.id === cells[key].userId)?.name ?? (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {key === "ceo" ? "'대표' 직급 미설정" : "'상무이사' 직급 미설정"}
+                        </span>
+                      )}
+                    </div>
+                  ) : editable ? (
                     <select
                       className={SELECT_CLASS}
                       value={cells[key].userId}
                       onChange={(e) => update(key, { userId: e.target.value })}
                       aria-label={`${columnLabel(key)} 담당자`}
-                      title={
-                        isGradeDefaultSlot(key)
-                          ? "기본값은 회사 직급(대표 / 상무이사)에서 옵니다. 다른 사람을 고르거나 (없음)으로 비울 수 있습니다."
-                          : undefined
-                      }
                     >
                       <option value="">(없음)</option>
                       {staff.map((s) => (
@@ -355,7 +361,7 @@ export function ProjectClosing({
                       value={cells[key].percentage}
                       onChange={(e) => setPercent(key, e.target.value)}
                       placeholder="0"
-                      disabled={!editable}
+                      disabled={!editable || (isFixedSlot(key) && !cells[key].userId)}
                       aria-label={`${columnLabel(key)} 참여율`}
                     />
                     <span className="text-xs text-muted-foreground">%</span>
