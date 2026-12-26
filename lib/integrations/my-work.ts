@@ -237,6 +237,55 @@ export async function getMyWork(
     }
   }
 
+  // 발주처 섭외계획 검토 회신 (기획 2026-12-26 §4-2) — 최근 14일, 아직 '발주처 검토' 단계인 세션의 발송만
+  if (modules.experts) {
+    const { data: planReplies, error: planRepliesError } = await supabase
+      .from("client_plan_review_replies")
+      .select("review_id, created_at")
+      .gte("created_at", recent)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (!planRepliesError && planReplies && planReplies.length > 0) {
+      const reviewIds = Array.from(new Set(planReplies.map((r) => r.review_id)));
+      const { data: reviews } = await supabase
+        .from("client_plan_reviews")
+        .select("id, project_id, round, recipient_name, recipient_email")
+        .in("id", reviewIds)
+        .in("project_id", liveIds);
+      const { data: reviewSessions } = (reviews ?? []).length
+        ? await supabase
+            .from("client_plan_review_sessions")
+            .select("review_id, slot_id")
+            .in("review_id", (reviews ?? []).map((r) => r.id))
+        : { data: [] as { review_id: string; slot_id: string | null }[] };
+      const slotIds = Array.from(new Set((reviewSessions ?? []).map((s) => s.slot_id).filter((v): v is string => Boolean(v))));
+      const { data: stageSlots } = slotIds.length
+        ? await supabase.from("engagement_slots").select("id, work_stage").in("id", slotIds)
+        : { data: [] as { id: string; work_stage: string | null }[] };
+      const stillReviewing = new Set((stageSlots ?? []).filter((s) => s.work_stage === "client_review").map((s) => s.id));
+      const seenProject = new Set<string>();
+      for (const r of reviews ?? []) {
+        if (seenProject.has(r.project_id)) continue;
+        const covers = (reviewSessions ?? []).some((s) => s.review_id === r.id && s.slot_id && stillReviewing.has(s.slot_id));
+        if (!covers) continue;
+        const latest = planReplies.find((x) => x.review_id === r.id);
+        if (!latest) continue;
+        seenProject.add(r.project_id);
+        const at = new Date(latest.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+        myReviews.push({
+          kind: "review",
+          title: `${projectNameById.get(r.project_id) ?? "프로젝트"} — 발주처 섭외계획 회신 도착 (${r.recipient_name ?? r.recipient_email})`,
+          projectId: r.project_id,
+          projectName: projectNameById.get(r.project_id) ?? null,
+          dueOn: at,
+          daysLeft: daysBetween(today, at),
+          href: `/${tenantSlug}/projects/${r.project_id}?tab=experts`,
+          note: "세션 카드의 발주처 검토 칸에서 요청사항을 읽고 ‘보완으로’(후보 수정) 또는 ‘검토 마침’ 뒤 ‘섭외진행 시작’을 고르세요.",
+        });
+      }
+    }
+  }
+
   for (const step of steps ?? []) {
     if (!step.due_on) continue;
     const daysLeft = daysBetween(today, step.due_on);

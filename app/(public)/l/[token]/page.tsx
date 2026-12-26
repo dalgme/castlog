@@ -8,11 +8,15 @@ import { hashLinkToken } from "@/lib/auth/tokens";
 import { clientCookieName, lookupClientLinkByToken, verifyClientSession } from "@/lib/integrations/client-review";
 import { formatKstDateTimeFull } from "@/lib/integrations/engagement-roles";
 
+import { lookupClientPlanReviewByToken, markClientPlanReviewOpened } from "@/lib/integrations/client-plan-review";
+import { clientReviewRoundLabel } from "@/lib/integrations/client-plan-review-shared";
+
 import { ClientPasswordForm } from "./password-form";
 import { ClientReviewForm } from "./review-form";
+import { ClientPlanReplyForm } from "./plan-review-form";
 
 export const metadata = {
-  title: "섭외 후보 리스트 검토",
+  title: "섭외계획 검토",
   robots: { index: false, follow: false },
 };
 
@@ -50,7 +54,51 @@ export default async function ClientReviewPage({ params }: { params: { token: st
     );
   }
 
-  const lookup = await lookupClientLinkByToken(hashLinkToken(params.token));
+  const tokenHash = hashLinkToken(params.token);
+
+  // 섭외계획 검토 메일 링크 (기획 2026-12-26 §4-2) — 비밀번호·유효기간 없음, 회신 여러 번
+  const plan = await lookupClientPlanReviewByToken(tokenHash);
+  if (plan) {
+    if (!plan.ok) {
+      const brand = plan.tenantId ? await getPublicTenantBrand(plan.tenantId) : EMPTY_BRAND;
+      return shell(
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle>섭외계획 검토</CardTitle>
+            <CardDescription>
+              {plan.reason === "revoked"
+                ? "요청 기업이 이 링크를 닫았습니다. 새 링크를 받으셨다면 그 링크로 접속해 주세요."
+                : CLOSED_MESSAGES.not_found}
+            </CardDescription>
+          </CardHeader>
+        </Card>,
+        brand
+      );
+    }
+    const [brand] = await Promise.all([getPublicTenantBrand(plan.tenantId), markClientPlanReviewOpened(plan.doc.reviewId)]);
+    const roundLabel = clientReviewRoundLabel(plan.doc.round);
+    return shell(
+      <Card className="w-full max-w-4xl">
+        <CardHeader>
+          <CardTitle>
+            {plan.doc.projectName} 섭외계획 {roundLabel}
+          </CardTitle>
+          <CardDescription>
+            <span className="font-medium text-foreground">{plan.doc.tenantName ?? "요청 기업"}</span>이(가){" "}
+            {plan.doc.recipientName ? `${plan.doc.recipientName}님께 ` : ""}보낸 세션별 섭외 후보 계획입니다.
+            {plan.doc.round > 1 && <b> 이전 회신을 반영해 보완한 {roundLabel}입니다.</b>} 세션마다 후보를 확인하고 요청사항을 적은 뒤{" "}
+            <b>‘회신하기’</b>를 누르면 담당자에게 전달됩니다. 별도 비밀번호 없이 열리며 여러 번 회신하실 수 있습니다.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ClientPlanReplyForm token={params.token} doc={plan.doc} />
+        </CardContent>
+      </Card>,
+      brand
+    );
+  }
+
+  const lookup = await lookupClientLinkByToken(tokenHash);
   if (!lookup.ok) {
     const brand = lookup.tenantId ? await getPublicTenantBrand(lookup.tenantId) : EMPTY_BRAND;
     return shell(

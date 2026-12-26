@@ -5,6 +5,11 @@
     (`engagement-board.tsx` + `session-board-client.tsx` + `session-progress-table.tsx`) · 단계 전환 액션
     (`session-stage-actions.ts`) · 탭 2개로 축소(옛 ?tab=list|client|adjust|engage → experts).
     발주처 검토 메일 버튼은 BO-2에서 연다 (§6).
+  * BO-2 구현 완료 (2026-12-26): 발주처 검토 메일(`client-review-mail-dialog.tsx` — 담당자 저장·선택, 제목·인사말·
+    세션별 메모, 버튼/PDF/둘 다, 미리보기 필수), 회신 페이지 `/l/{token}`(비밀번호·유효기간 없음, 세션별+전체 요청사항,
+    여러 번 회신), 세션 카드 발주처 검토 칸(회신 표시·수기 회신·검토 마침·링크 닫기), 내 업무 '회신 도착', 다음 품의서
+    첨부(client_review_response), 이메일 대장 purpose=client_review. §4-2의 "유효기간 14일 · 회신 1회 후 닫힘 ·
+    비밀번호 선택지"는 §8-4 보정으로 대체되어 구현하지 않았다.
 - 설계문서 매핑: 7장(전자결재), 8장(워크플로우), 4장(전문가 열람), 16장(화이트라벨 — 발주처 메일)
 - 소속 축: `experts`(주) ↔ `approvals`(내부결재) ↔ `operations`(프로젝트). 연동 로직은 lib/integrations/
 - 데이터: 전부 테넌트 격리(tenant_id + RLS). 공개 회신 페이지는 토큰 기반(/l), 로그인 없음

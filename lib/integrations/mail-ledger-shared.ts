@@ -9,6 +9,7 @@ export const MAIL_PURPOSE_LABELS: Record<string, string> = {
   acceptance_letter: "수락서 송부",
   acceptance_reminder: "수락서 재안내",
   direct_engagement: "섭외 요청(코드 없이)",
+  client_review: "발주처 섭외계획 검토",
   general: "기타",
 };
 

@@ -40,6 +40,8 @@ import { AcceptanceSendDialog } from "./acceptance-send-dialog";
 import type { ApprovedPlanRow, ProgressRow } from "./engagement-progress";
 import type { UnlinkedEngagement } from "./engagement-workbench";
 import { EngagementSessionBoard, type SessionCardData } from "./session-board-client";
+import { ClientReviewPanel } from "./client-review-panel";
+import type { ClientPlanReviewView, ProjectClientContactView } from "@/lib/integrations/client-plan-review-shared";
 import { SessionProgressTable } from "./session-progress-table";
 import type { SessionStageEventView } from "./session-stage-buttons";
 import type { ProjectStage } from "@/lib/integrations/project-stage";
@@ -109,6 +111,11 @@ export function EngagementBoard({
   acceptanceAttachmentPanel,
   unlinked,
   legacy,
+  tenantName,
+  clientContacts,
+  clientReviewsBySlot,
+  clientReviewNextRound,
+  clientReviewReady,
 }: {
   tenantSlug: string;
   projectId: string;
@@ -151,6 +158,13 @@ export function EngagementBoard({
   unlinked: UnlinkedEngagement[];
   /** 구 리스트 작성·발주처 검토 기록 — 있을 때만 열람용으로 */
   legacy: AdjustTabData | null;
+  /** 발주처 검토 메일 (BO-2) */
+  tenantName: string | null;
+  clientContacts: ProjectClientContactView[];
+  clientReviewsBySlot: Record<string, ClientPlanReviewView[]>;
+  clientReviewNextRound: number;
+  /** client_plan_reviews 표가 있는 DB인가 */
+  clientReviewReady: boolean;
 }) {
   const sessions: SessionCardData[] = [];
   const bodies: Record<string, React.ReactNode> = {};
@@ -166,12 +180,19 @@ export function EngagementBoard({
       ? (slotPlanStates[slot.id] ?? "none")
       : "module_off";
     const work = workStages[slot.id] ?? { workStage: null, note: null };
+    const slotReviews = clientReviewsBySlot[slot.id] ?? [];
+    // 회신 도착 = 가장 최근 회차의 발송 중 하나라도 회신이 있다
+    const latestRound = slotReviews.length > 0 ? Math.max(...slotReviews.map((r) => r.round)) : 0;
+    const clientReplied = slotReviews.some(
+      (r) => r.round === latestRound && r.replies.some((x) => x.slotId === slot.id || x.slotId === null)
+    );
     const view = deriveSessionStage({
       completedAt: slot.completedAt,
       filledCount,
       requiredCount: slot.requiredCount,
       planState,
       workStage: work.workStage,
+      clientReplied,
     });
     const lock = sessionEditLock(view);
     const editable = canInput && !closedStage && !lock.locked && view.stage !== "closed";
@@ -208,6 +229,16 @@ export function EngagementBoard({
       view.stage === "revising" &&
       view.reasonKind === "work" &&
       planState !== "changed";
+    // 발주처 검토 메일 — 결재 완료 세션, 승인 뒤 바뀐 세션(보완 재검토, §8-2), 검토 중 재발송. 결재 모듈이 없는 회사는 후보가 있으면 언제든
+    const canClientMail =
+      clientReviewReady &&
+      !closedStage &&
+      assignedCount > 0 &&
+      view.stage !== "engaging" &&
+      view.stage !== "in_approval" &&
+      view.stage !== "confirmed" &&
+      view.stage !== "closed" &&
+      (planState === "approved" || planState === "changed" || planState === "module_off");
 
     const sorted = live
       .slice()
@@ -244,11 +275,23 @@ export function EngagementBoard({
         startSkipsChange: planState === "changed",
         revert: canRevert,
         finishRevising: canFinishRevising,
+        clientMail: canClientMail,
       },
     });
 
     const showProgress = view.stage === "engaging" || view.stage === "confirmed" || view.stage === "closed";
-    bodies[slot.id] = showProgress ? (
+    const reviewPanel =
+      slotReviews.length > 0 ? (
+        <ClientReviewPanel
+          projectId={projectId}
+          slotId={slot.id}
+          slotLabel={slot.sessionName ?? roleTypeLabel(slot.roleType) ?? slot.roleType}
+          reviews={slotReviews}
+          inClientReviewStage={view.stage === "client_review"}
+          canManage={canExecute && !closedStage}
+        />
+      ) : null;
+    const body = showProgress ? (
       <SessionProgressTable
         tenantSlug={tenantSlug}
         projectId={projectId}
@@ -303,6 +346,14 @@ export function EngagementBoard({
           slotHourlyOffline={slot.hourlyFeeOffline}
         />
       </div>
+    );
+    bodies[slot.id] = reviewPanel ? (
+      <div className="space-y-3">
+        {reviewPanel}
+        {body}
+      </div>
+    ) : (
+      body
     );
   }
 
@@ -363,6 +414,11 @@ export function EngagementBoard({
               expertsLite={expertsLite}
               canExecute={canExecute}
               canUrgent={canUrgent}
+              clientReview={
+                clientReviewReady
+                  ? { projectName, tenantName, contacts: clientContacts, nextRound: clientReviewNextRound }
+                  : null
+              }
               toolbarRight={
                 <>
                   {showAcceptance && (
