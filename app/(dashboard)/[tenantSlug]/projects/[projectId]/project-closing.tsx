@@ -63,7 +63,7 @@ export function ProjectClosing({
   staff: StaffOption[];
   /** 저장된 열 (없으면 빈 표 + 기본 사람) */
   initialRows: ContributionSlotRow[];
-  /** 열별 기본 사람 — 대표·이사 직급, PL/PM/부PM/담당 배정에서 (저장분이 없을 때만) */
+  /** 열별 기본 사람 — 회사 직급명(대표/상무이사), PL/PM/부PM/담당 배정에서 (저장분이 없을 때만) */
   defaults: Partial<Record<ContributionSlotKey, string>>;
   confirmedAt: string | null;
   confirmedByName: string | null;
@@ -324,7 +324,7 @@ export function ProjectClosing({
                       aria-label={`${columnLabel(key)} 담당자`}
                       title={
                         isGradeDefaultSlot(key)
-                          ? "기본값은 설정의 대표·이사 직급에서 옵니다. 다른 사람을 고르거나 (없음)으로 비울 수 있습니다."
+                          ? "기본값은 회사 직급(대표 / 상무이사)에서 옵니다. 다른 사람을 고르거나 (없음)으로 비울 수 있습니다."
                           : undefined
                       }
                     >

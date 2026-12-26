@@ -267,7 +267,7 @@ export default async function ProjectDetailPage({
       // **이 회사 직원만** — 플랫폼관리자 세션은 RLS가 전 회사 users를 열어 주므로, 필터가 없으면
       // 참여율 배분의 '대표이사·상무이사' 기본 사람이 다른 회사 사람으로 잡힌다 (렛츠 보고 2026-11-08)
       (() => {
-        const q = supabase.from("users").select("id, name, role, grade, department, is_active");
+        const q = supabase.from("users").select("id, name, role, grade, department, is_active, position_id");
         const tid = tenantIdFromUser(user);
         return (tid ? q.eq("tenant_id", tid) : q).order("name", { ascending: true });
       })(),
@@ -1507,12 +1507,28 @@ export default async function ProjectDetailPage({
   let contributionConfirmedByName: string | null = null;
   if (tab === "contrib") {
     const activeStaff = (staffResult.data ?? []).filter((u) => u.is_active !== false);
+    // 대표이사·상무이사 기본값은 **회사 직급명(positions)** 으로 고른다 (렛츠 보고 2026-12-26: 권한등급
+    // ceo/director로 고르면 등급 director인 부장이 상무이사 자리에 온다). 직급명이 없을 때만 등급으로 폴백.
+    const { data: positionRows } = await supabase.from("positions").select("id, name, sort_order");
+    const positionById = new Map((positionRows ?? []).map((p) => [p.id, p]));
+    const byPosition = (match: (name: string) => boolean) =>
+      activeStaff
+        .map((u) => ({ u, p: u.position_id ? positionById.get(u.position_id) : undefined }))
+        .filter((x): x is { u: (typeof activeStaff)[number]; p: { id: string; name: string; sort_order: number } } =>
+          Boolean(x.p && match(x.p.name.replace(/\s/g, "")))
+        )
+        .sort((a, b) => a.p.sort_order - b.p.sort_order)[0]?.u.id;
     const firstWithGrade = (g: string) => activeStaff.find((u) => u.grade === g)?.id;
+    const ceoDefault = byPosition((n) => n.includes("대표")) ?? firstWithGrade("ceo");
+    const directorDefault =
+      byPosition((n) => n.includes("상무")) ??
+      byPosition((n) => n.includes("이사") && !n.includes("대표")) ??
+      firstWithGrade("director");
     const firstAssigned = (pick: (r: AssignmentRole) => boolean) =>
       assignedMembers.find((m) => pick(m.assignmentRole))?.userId;
     const defaultsList: [ContributionSlotKey, string | undefined][] = [
-      ["ceo", firstWithGrade("ceo")],
-      ["director", firstWithGrade("director")],
+      ["ceo", ceoDefault],
+      ["director", directorDefault],
       ["pl", firstAssigned((r) => isPlRole(r))],
       ["pm", firstAssigned((r) => isPmRole(r))],
       ["deputy_pm", firstAssigned((r) => r === "deputy_pm")],
