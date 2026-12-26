@@ -8,7 +8,7 @@ import { generateLinkToken, hashLinkToken } from "@/lib/auth/tokens";
 import { buildPublicLink } from "@/lib/routing/links";
 import { isPracticeMode } from "@/lib/practice/server";
 import { isMissingColumnError } from "@/lib/supabase/errors";
-import { resolveEmailProvider } from "./provider";
+import { resolveEmailProvider, type EmailAttachment } from "./provider";
 import { getActivePersonalMailAccount, recordPersonalAccountOutcome, sendViaPersonalAccount } from "./mail-accounts";
 
 /**
@@ -48,6 +48,8 @@ export type EmailSendParams = {
   projectId?: string | null;
   engagementIds?: string[] | null;
   purpose?: string | null;
+  /** 실제 첨부파일 (발주처 검토 PDF 등, 2026-12-26). 개인 계정(SMTP) 경로는 첨부를 지원하지 않아 플랫폼 발송으로 보낸다 */
+  attachments?: EmailAttachment[];
 };
 
 export type EmailSendSummary = {
@@ -131,7 +133,11 @@ export async function sendTenantEmail(
   // 직원 개인 메일 계정 (기획 지시 2026-11-08): 회사가 허용하고 본인이 연결·테스트를 마쳤으면 그 계정에서
   // 나간다(보낸 사람 = 직원 본인 주소, 보낸편지함에도 남는다). 실패하면 플랫폼 발송으로 폴백한다.
   const practice = await isPracticeMode();
-  const personal = practice || params.messageType === "advertising" ? null : await getActivePersonalMailAccount(params.tenantId, params.senderUserId);
+  const hasAttachments = Boolean(params.attachments && params.attachments.length > 0);
+  const personal =
+    practice || params.messageType === "advertising" || hasAttachments
+      ? null
+      : await getActivePersonalMailAccount(params.tenantId, params.senderUserId);
   const personalFromName = [senderRow?.name ?? null, tenantRow?.name ?? null].filter(Boolean).join(" · ") || "담당자";
   // 연습모드에서는 공급자 호출을 건너뛴다 (이력은 그대로 남는다).
   const testMode = (!provider && !personal) || practice;
@@ -207,6 +213,7 @@ export async function sendTenantEmail(
             text: body,
             ...(params.html ? { html: params.html } : {}),
             ...(replyTo ? { replyTo } : {}),
+            ...(hasAttachments ? { attachments: params.attachments } : {}),
           });
           if (!fb.ok) {
             ok = false;
@@ -228,6 +235,7 @@ export async function sendTenantEmail(
         text: body,
         ...(params.html ? { html: params.html } : {}),
         ...(replyTo ? { replyTo } : {}),
+        ...(hasAttachments ? { attachments: params.attachments } : {}),
       });
       if (!result.ok) {
         ok = false;

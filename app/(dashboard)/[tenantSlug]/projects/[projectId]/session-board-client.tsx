@@ -19,6 +19,8 @@ import {
 
 import { DispatchDialog } from "./dispatch-dialog";
 import { SessionApprovalDialog } from "./session-approval-dialog";
+import { ClientReviewMailDialog } from "./client-review-mail-dialog";
+import type { ProjectClientContactView } from "@/lib/integrations/client-plan-review-shared";
 import {
   FinishRevisingButton,
   RevertToRevisingButton,
@@ -67,7 +69,17 @@ export type SessionCardData = {
     startSkipsChange: boolean;
     revert: boolean;
     finishRevising: boolean;
+    /** 발주처 검토 메일을 보낼 수 있는가 (결재 완료·보완 재검토·검토 중 재발송) */
+    clientMail: boolean;
   };
+};
+
+/** 발주처 검토 메일 대화상자에 필요한 프로젝트 정보 — null이면 기능 비노출(표 미적용 DB) */
+export type ClientReviewContext = {
+  projectName: string;
+  tenantName: string | null;
+  contacts: ProjectClientContactView[];
+  nextRound: number;
 };
 
 export function EngagementSessionBoard({
@@ -84,6 +96,7 @@ export function EngagementSessionBoard({
   expertsLite,
   canExecute,
   canUrgent,
+  clientReview,
 }: {
   tenantSlug: string;
   projectId: string;
@@ -100,10 +113,11 @@ export function EngagementSessionBoard({
   /** 실행(상신·발송) 권한 */
   canExecute: boolean;
   canUrgent: boolean;
+  clientReview: ClientReviewContext | null;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const selectable = useMemo(
-    () => sessions.filter((s) => s.can.submit || s.can.start).map((s) => s.slotId),
+    () => sessions.filter((s) => s.can.submit || s.can.start || s.can.clientMail).map((s) => s.slotId),
     [sessions]
   );
   const allChecked = selectable.length > 0 && selectable.every((id) => selected.includes(id));
@@ -111,6 +125,7 @@ export function EngagementSessionBoard({
   const submitIds = selectedSessions.filter((s) => s.can.submit).map((s) => s.slotId);
   const startIds = selectedSessions.filter((s) => s.can.start).map((s) => s.slotId);
   const startSkips = selectedSessions.some((s) => s.can.start && s.can.startSkipsChange);
+  const clientMailSlots = selectedSessions.filter((s) => s.can.clientMail).map((s) => ({ slotId: s.slotId, label: s.title }));
 
   const toggle = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((v) => v !== id) : [...cur, id]));
@@ -172,6 +187,22 @@ export function EngagementSessionBoard({
                 }
                 skipsChangeApproval={startSkips}
               />
+              {clientReview && (
+                <ClientReviewMailDialog
+                  projectId={projectId}
+                  projectName={clientReview.projectName}
+                  tenantName={clientReview.tenantName}
+                  slots={clientMailSlots}
+                  contacts={clientReview.contacts}
+                  nextRound={clientReview.nextRound}
+                  disabled={clientMailSlots.length === 0}
+                  disabledReason={
+                    selected.length === 0
+                      ? "세션을 선택하세요 (결재 완료 세션)"
+                      : "선택한 세션 중 발주처 검토를 보낼 수 있는(결재 완료) 세션이 없습니다"
+                  }
+                />
+              )}
             </>
           ) : (
             <span className="text-[11px] text-muted-foreground">
@@ -201,7 +232,7 @@ export function EngagementSessionBoard({
       <ul className="space-y-3">
         {sessions.map((s) => {
           const tone = SESSION_STAGE_TONE[s.view.stage];
-          const checkable = s.can.submit || s.can.start;
+          const checkable = s.can.submit || s.can.start || s.can.clientMail;
           const isSelected = selected.includes(s.slotId);
           return (
             <li
@@ -247,7 +278,7 @@ export function EngagementSessionBoard({
                 <StageStrip
                   current={s.view.stage}
                   sub={s.view.sub}
-                  renderAction={(stage) => stageStripAction(stage, s, projectId, approverOptions, relayOn, canUrgent, canExecute)}
+                  renderAction={(stage) => stageStripAction(stage, s, projectId, approverOptions, relayOn, canUrgent, canExecute, clientReview)}
                 />
               </div>
 
@@ -319,6 +350,24 @@ export function EngagementSessionBoard({
                       skipsChangeApproval={s.can.startSkipsChange}
                     />
                   )}
+                  {s.can.clientMail && clientReview && (
+                    <ClientReviewMailDialog
+                      projectId={projectId}
+                      projectName={clientReview.projectName}
+                      tenantName={clientReview.tenantName}
+                      slots={[{ slotId: s.slotId, label: s.title }]}
+                      contacts={clientReview.contacts}
+                      nextRound={clientReview.nextRound}
+                      triggerLabel={
+                        s.view.stage === "client_review"
+                          ? "발주처 검토 메일 다시 보내기"
+                          : s.view.reasonKind === "changed" || s.view.reasonKind === "work"
+                            ? `발주처 ${clientReview.nextRound > 1 ? `${clientReview.nextRound}차 보완 ` : ""}검토 메일`
+                            : "발주처 검토 메일"
+                      }
+                      size="xs"
+                    />
+                  )}
                   {s.view.stage === "engaging" && (
                     <DispatchDialog
                       projectId={projectId}
@@ -377,9 +426,24 @@ function stageStripAction(
   approverOptions: ApproverOption[],
   relayOn: boolean,
   canUrgent: boolean,
-  canExecute: boolean
+  canExecute: boolean,
+  clientReview: ClientReviewContext | null
 ): ReactNode | null {
   if (!canExecute) return null;
+  if (target === "client_review" && s.can.clientMail && clientReview) {
+    return (
+      <ClientReviewMailDialog
+        projectId={projectId}
+        projectName={clientReview.projectName}
+        tenantName={clientReview.tenantName}
+        slots={[{ slotId: s.slotId, label: s.title }]}
+        contacts={clientReview.contacts}
+        nextRound={clientReview.nextRound}
+        triggerLabel={s.view.stage === "client_review" ? "다시 보내기" : "메일 보내기"}
+        size="xs"
+      />
+    );
+  }
   if (target === "in_approval" && s.can.submit && s.assignedCount >= s.requiredCount) {
     return (
       <SessionApprovalDialog

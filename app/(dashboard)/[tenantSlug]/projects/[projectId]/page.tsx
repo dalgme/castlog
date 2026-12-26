@@ -90,6 +90,7 @@ import type { ApprovedPlanRow, ApprovedPlanSession, ProgressRow } from "./engage
 import { EngagementBoard } from "./engagement-board";
 import type { SessionStageEventView } from "./session-stage-buttons";
 import { loadSlotStageEvents, loadSlotWorkStages } from "@/lib/integrations/session-stage-server";
+import { loadClientPlanReviews, loadProjectClientContacts } from "@/lib/integrations/client-plan-review";
 import { loadAdjustTab } from "@/lib/integrations/adjust-tab";
 import { MailLedgerTab } from "./mail-ledger-tab";
 import { loadProjectMailLedger } from "@/lib/integrations/mail-ledger";
@@ -1110,14 +1111,17 @@ export default async function ProjectDetailPage({
 
   // 섭외후보 등록 탭 (기획 승인 2026-12-26 — 탭 통합): 구 리스트 작성·발주처 검토 기록(열람용)과
   // 세션별 클릭 단계·단계 이력을 그 탭에서만 읽는다
-  const [adjustData, slotWorkStages, slotStageEvents] =
+  const [adjustData, slotWorkStages, slotStageEvents, clientContacts, clientReviews, tenantRowForMail] =
     tab === "experts" && modules.experts
       ? await Promise.all([
           loadAdjustTab(project.id),
           loadSlotWorkStages(project.id),
           loadSlotStageEvents(project.id),
+          loadProjectClientContacts(project.id),
+          loadClientPlanReviews(project.id),
+          supabase.from("tenants").select("name").eq("id", tenantIdFromUser(user) ?? "").maybeSingle(),
         ])
-      : [null, null, []];
+      : [null, null, [], [], null, null];
   // 이메일 대장 (2026-11-08) — 그 탭에서만 읽는다
   const mailLedgerData =
     tab === "mail" && modules.experts ? await loadProjectMailLedger(project.id) : null;
@@ -2251,6 +2255,11 @@ export default async function ProjectDetailPage({
             filledTotal={engagementState?.filled ?? 0}
             unlinked={unlinkedEngagements}
             legacy={adjustData}
+            tenantName={tenantRowForMail?.data?.name ?? null}
+            clientContacts={clientContacts}
+            clientReviewsBySlot={clientReviews?.bySlot ?? {}}
+            clientReviewNextRound={clientReviews?.nextRound ?? 1}
+            clientReviewReady={clientReviews?.ready ?? false}
             toolbarRight={
               canExecute ? (
                 <>

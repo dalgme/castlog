@@ -24,6 +24,7 @@ import {
   logSlotStageEvent,
 } from "@/lib/integrations/session-stage-server";
 import { decidePlanFlow, type PlanFlow } from "@/lib/integrations/engagement-post-report";
+import { collectClientRepliesForSlots } from "@/lib/integrations/client-plan-review";
 import { gradeFromUser } from "@/lib/auth/tenant";
 
 import { submitEngagementPlan } from "./position-assign-actions";
@@ -537,18 +538,36 @@ export async function submitSessionsForApproval(
         failed.push({ kind: "new", labels: g.labels, error: result.error });
         continue;
       }
-      if (result.approvalId && doc.attachments.length > 0) {
-        await supabase.from("approval_attachments").insert(
-          doc.attachments.map((a) => ({
-            tenant_id: gate.actor.tenantId,
-            approval_id: result.approvalId as string,
+      if (result.approvalId) {
+        // 발주처 회신 원문도 품의서 첨부로 (기존 10번 — kind=client_review_response)
+        const clientReplies = await collectClientRepliesForSlots(projectId, g.slotIds);
+        const rows = [
+          ...doc.attachments.map((a) => ({
             kind: a.kind,
             ref_id: a.refId,
-            title: a.title.slice(0, 200),
+            title: a.title,
             body_text: a.bodyText,
-            created_by: gate.actor.userId,
-          }))
-        );
+          })),
+          ...clientReplies.map((r) => ({
+            kind: "client_review_response",
+            ref_id: r.refId,
+            title: r.title,
+            body_text: r.bodyText,
+          })),
+        ];
+        if (rows.length > 0) {
+          await supabase.from("approval_attachments").insert(
+            rows.map((a) => ({
+              tenant_id: gate.actor.tenantId,
+              approval_id: result.approvalId as string,
+              kind: a.kind,
+              ref_id: a.ref_id,
+              title: a.title.slice(0, 200),
+              body_text: a.body_text,
+              created_by: gate.actor.userId,
+            }))
+          );
+        }
       }
       submitted.push({ kind: "new", approvalId: result.approvalId, autoApproved: result.autoApproved, labels: g.labels });
       await afterSubmit(projectId, g.slotIds, gate.actor.tenantId, gate.actor.userId, result.autoApproved, "신규 품의 상신");
