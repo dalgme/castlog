@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeCheck, FileCheck2, Users } from "lucide-react";
+import { BadgeCheck, FileCheck2, LayoutList, UserRound, Users } from "lucide-react";
 
 import { formatKrw } from "@/lib/approvals/constants";
 import { cn } from "@/lib/utils";
@@ -75,6 +75,7 @@ export function EngagementConfirmed({
   noticeTemplates,
   defaultNoticeBody,
   noticesBySlot,
+  view = "session",
 }: {
   tenantSlug: string;
   projectId: string;
@@ -96,6 +97,8 @@ export function EngagementConfirmed({
   defaultNoticeBody: string;
   /** 세션 id → 안내문자 대상·발송 내역 */
   noticesBySlot: Record<string, { targets: { name: string; code: string }[]; notices: SessionNoticeRow[] }>;
+  /** 세션별(기본) / 전문가별 보기 (기획 지시 2026-12-26) — ?view=expert */
+  view?: "session" | "expert";
 }) {
   const confirmed = rows.filter((r) => CONFIRMED_STAGES.includes(r.stage));
   const required = sessions.reduce((n, s) => n + s.requiredCount, 0);
@@ -114,6 +117,26 @@ export function EngagementConfirmed({
     ...Array.from(bySlot.keys()).filter((id) => !sessions.some((s) => s.slotId === id)),
   ];
   const sessionById = new Map(sessions.map((s) => [s.slotId, s]));
+  // 전문가별 묶음 — 같은 전문가가 맡은 세션을 세션 순서대로 (기획 지시 2026-12-26)
+  const slotOrder = new Map(orderedSlotIds.map((id, i) => [id, i]));
+  const expertGroups: { key: string; expertId: string | null; name: string; rows: ProgressRow[] }[] = [];
+  {
+    const byExpert = new Map<string, { key: string; expertId: string | null; name: string; rows: ProgressRow[] }>();
+    for (const r of confirmed) {
+      const key = r.expertId ?? `name:${r.expertName}`;
+      const g: { key: string; expertId: string | null; name: string; rows: ProgressRow[] } =
+        byExpert.get(key) ?? { key, expertId: r.expertId ?? null, name: r.expertName, rows: [] };
+      g.rows.push(r);
+      byExpert.set(key, g);
+    }
+    for (const g of Array.from(byExpert.values())) {
+      g.rows.sort(
+        (a, b) => (slotOrder.get(a.slotId ?? a.slotLabel) ?? 999) - (slotOrder.get(b.slotId ?? b.slotLabel) ?? 999)
+      );
+      expertGroups.push(g);
+    }
+    expertGroups.sort((a, b) => b.rows.length - a.rows.length || a.name.localeCompare(b.name, "ko"));
+  }
 
   return (
     <div className="space-y-4">
@@ -146,19 +169,151 @@ export function EngagementConfirmed({
         </CardContent>
       </Card>
 
-      {/* ── 세션별 확정 명단 ───────────────────────────────────── */}
+      {/* ── 확정 명단 — 세션별 / 전문가별 (기획 지시 2026-12-26) ─────────── */}
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <Users className="h-4 w-4" aria-hidden />
-            섭외 확정 인원 ({confirmed.length}명)
-          </CardTitle>
-          <p className="text-[11px] text-muted-foreground">
-            긴급 취소는 여기서도 됩니다 — 취소하면 승인 목록 및 섭외 진행 탭에서 그 자리에 대해 변경 품의 재상신 또는 긴급 진행(전결)을 할 수 있습니다.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-sm">
+                <Users className="h-4 w-4" aria-hidden />
+                섭외 확정 인원 ({confirmed.length}건{view === "expert" ? ` · 전문가 ${expertGroups.length}명` : ""})
+              </CardTitle>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                긴급 취소는 여기서도 됩니다 — 취소하면 섭외후보 등록 탭에서 그 자리에 대해 변경 품의 재상신 또는 긴급 진행(전결)을 할 수 있습니다.
+              </p>
+            </div>
+            {/* 보기 전환 — 세션별(기본) / 전문가별: 한 전문가가 맡은 세션을 모아 본다 */}
+            <div className="inline-flex rounded-md border bg-secondary/40 p-0.5 text-xs">
+              <Button asChild size="sm" variant={view === "session" ? "default" : "ghost"} className="h-7 px-2.5 text-xs">
+                <Link href={`/${tenantSlug}/projects/${projectId}?tab=confirmed`}>
+                  <LayoutList className="mr-1 h-3.5 w-3.5" aria-hidden /> 세션별 보기
+                </Link>
+              </Button>
+              <Button asChild size="sm" variant={view === "expert" ? "default" : "ghost"} className="h-7 px-2.5 text-xs">
+                <Link href={`/${tenantSlug}/projects/${projectId}?tab=confirmed&view=expert`}>
+                  <UserRound className="mr-1 h-3.5 w-3.5" aria-hidden /> 전문가별 보기
+                </Link>
+              </Button>
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {confirmed.length === 0 ? (
+          {view === "expert" ? (
+            expertGroups.length === 0 ? (
+              <p className="text-sm text-muted-foreground">아직 승인(계약 성립)된 전문가가 없습니다.</p>
+            ) : (
+              expertGroups.map((g) => {
+                const tag = g.expertId ? (tagByExpert[g.expertId] ?? null) : null;
+                const fees = g.rows.map((r) => r.fee).filter((v): v is number => v !== null);
+                const total = fees.length > 0 ? fees.reduce((a, b) => a + b, 0) : null;
+                const allDone = g.rows.every((r) => r.completedAt);
+                return (
+                  <div key={g.key} className={cn("rounded-lg border", allDone && "border-violet-300 bg-violet-50/40")}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-secondary/40 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-base font-bold">{g.name}</p>
+                        {g.expertId && (
+                          <span className="inline-flex items-center gap-1">
+                            <ExpertQuickTag expertId={g.expertId} expertName={g.name} tag={tag?.tag ?? null} tagNote={tag?.note ?? null} target="favorite" canManage={canEvaluate} />
+                            <ExpertQuickTag expertId={g.expertId} expertName={g.name} tag={tag?.tag ?? null} tagNote={tag?.note ?? null} target="vip" canManage={canEvaluate} />
+                          </span>
+                        )}
+                        {allDone && <span className={COMPLETED_BADGE_CLASS}>전 세션 종료</span>}
+                      </div>
+                      <p className="text-xs tabular-nums text-muted-foreground">
+                        세션 <b className="text-foreground">{g.rows.length}</b>건
+                        {total !== null && (
+                          <>
+                            {" "}· 예정가 합계 <b className="text-foreground">{formatKrw(total)}</b>
+                            {fees.length < g.rows.length ? " (미정 제외)" : ""}
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>세션</TableHead>
+                          <TableHead className="w-28">코드넘버</TableHead>
+                          <TableHead className="w-28 text-right">예정가</TableHead>
+                          <TableHead className="w-28">단계</TableHead>
+                          <TableHead className="w-44">평가</TableHead>
+                          <TableHead className="w-24">종료</TableHead>
+                          <TableHead className="w-64 text-right">수락서 · 긴급 취소</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {g.rows.map((r, i) => {
+                          const done = r.completedAt ?? null;
+                          const evaluation = r.expertId ? (evaluations[`${r.expertId}:${r.slotId ?? ""}`] ?? null) : null;
+                          return (
+                            <TableRow key={r.positionId} className={done ? "bg-violet-50 text-violet-950" : "bg-yellow-50"}>
+                              <TableCell>
+                                <p className="text-sm font-medium">
+                                  <span className="mr-1.5 text-xs text-muted-foreground">{i + 1}.</span>
+                                  {r.slotLabel}
+                                  {r.slotCompletedAt && <span className={cn("ml-2", COMPLETED_BADGE_CLASS)}>세션 종료</span>}
+                                </p>
+                                {r.sessionDetail && <p className="text-[11px] text-muted-foreground">{r.sessionDetail}</p>}
+                              </TableCell>
+                              <TableCell><span className="font-mono text-xs">{r.code}</span></TableCell>
+                              <TableCell className="text-right text-xs tabular-nums">{r.fee !== null ? formatKrw(r.fee) : "미정"}</TableCell>
+                              <TableCell>
+                                <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold", STAGE_TONE_CLASS[ENGAGEMENT_STAGE_TONE[r.stage]])}>
+                                  {ENGAGEMENT_STAGE_LABELS[r.stage]}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <span className="inline-flex flex-wrap items-center gap-1.5">
+                                  {evaluation && <RatingStars rating={evaluation.rating} />}
+                                  {canEvaluate && r.engagementId && r.expertId ? (
+                                    <ExpertEvaluateDialog
+                                      projectId={projectId}
+                                      expertId={r.expertId}
+                                      engagementId={r.engagementId}
+                                      slotId={r.slotId ?? null}
+                                      expertName={r.expertName}
+                                      initialRating={evaluation?.rating ?? null}
+                                      initialOpinion={evaluation?.opinion ?? null}
+                                    />
+                                  ) : !evaluation ? (
+                                    <span className="text-[11px] text-muted-foreground">-</span>
+                                  ) : null}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                {canManage && r.engagementId ? (
+                                  <CompletionButton kind="engagement" targetId={r.engagementId} label={r.expertName} completedAt={done} size="xs" />
+                                ) : done ? (
+                                  <span className={COMPLETED_BADGE_CLASS}>종료</span>
+                                ) : (
+                                  <span className="text-[11px] text-muted-foreground">-</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <span className="inline-flex items-center gap-1">
+                                  {r.engagementId && !expertsLite && (
+                                    <Button asChild size="sm" variant="outline">
+                                      <Link href={`/${tenantSlug}/experts/acceptances/${r.engagementId}`}>
+                                        <FileCheck2 className="mr-1 h-3.5 w-3.5" aria-hidden />
+                                        수락서
+                                      </Link>
+                                    </Button>
+                                  )}
+                                  {r.engagementId && <EngagementHistoryDialog engagementId={r.engagementId} expertName={r.expertName} />}
+                                  {canCancel && r.engagementId && <EngagementUrgentCancel engagementId={r.engagementId} expertName={r.expertName} />}
+                                </span>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                );
+              })
+            )
+          ) : confirmed.length === 0 ? (
             <p className="text-sm text-muted-foreground">아직 승인(계약 성립)된 전문가가 없습니다.</p>
           ) : (
             orderedSlotIds.map((slotId) => {

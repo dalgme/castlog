@@ -43,7 +43,7 @@ import {
   portalUrl,
 } from "@/lib/integrations/engagement-email";
 import { composeAcceptanceLetterMail, composeEngagementBundleMail } from "@/lib/email/mail-templates";
-import { formatKstDateTimeFull } from "@/lib/integrations/engagement-roles";
+import { roleTypeLabel, formatKstDateTimeFull } from "@/lib/integrations/engagement-roles";
 import { generateLinkToken, hashLinkToken } from "@/lib/auth/tokens";
 import { buildPublicLink } from "@/lib/routing/links";
 import { ENGAGEMENT_EXPIRES_DAYS } from "@/lib/integrations/engagements";
@@ -730,6 +730,42 @@ export async function dispatchProjectEngagements(input: {
     }
     targets.push(...slotTargets);
   }
+
+  // 전문가 단위 병합 (기획 지시 2026-12-26): 세션·후보 단위로 보내더라도, 그 전문가가 이 프로젝트의
+  // **다른 섭외진행 세션**에서도 순위 상위 발송 대상이면 그 자리를 함께 담아 요청 한 통(/b)으로 보낸다.
+  // 전문가는 "1. 강의, 2. 멘토링, 3. 심사"를 한 번에 보고 건별로 수락하며, 수락은 자리마다 반영된다.
+  if (sessionScoped && targets.length > 0) {
+    const expertIds = Array.from(
+      new Set(targets.map((t) => t.assigned_expert_id).filter((v): v is string => Boolean(v)))
+    );
+    const coveredSlotIds = new Set(slots.map((s) => s.id));
+    const otherSlots = (allSlots ?? []).filter((s) => !coveredSlotIds.has(s.id));
+    if (expertIds.length > 0 && otherSlots.length > 0) {
+      const { data: otherPositions } = await supabase
+        .from("engagement_slot_positions")
+        .select("id, code, assigned_expert_id, status, slot_id, rank, position_no")
+        .in("slot_id", otherSlots.map((s) => s.id))
+        .in("status", ["assigned", "requested", "filled", "open"]);
+      const have = new Set(targets.map((t) => t.id));
+      for (const slot of otherSlots) {
+        const verdict = sessionDispatchGate({
+          planState: slotStates ? (slotStates[slot.id] ?? "none") : "module_off",
+          workStage: workStages.bySlot.get(slot.id)?.workStage ?? null,
+          workStageKnown: workStages.known,
+        });
+        if (!verdict.ok) continue;
+        const sorted = (otherPositions ?? [])
+          .filter((p) => p.slot_id === slot.id)
+          .sort((a, b) => (a.rank ?? a.position_no) - (b.rank ?? b.position_no));
+        for (const p of pickDispatchTargets(sorted, slot.required_count, false)) {
+          if (p.assigned_expert_id && expertIds.includes(p.assigned_expert_id) && !have.has(p.id)) {
+            targets.push(p);
+            have.add(p.id);
+          }
+        }
+      }
+    }
+  }
   if (targets.length === 0) {
     return {
       ok: false,
@@ -914,7 +950,7 @@ export async function dispatchProjectEngagements(input: {
     //    첫 건의 단건 안내로 대신하지 않고 실패로 알린다 (건은 이미 생성됨)
     const { data: itemRows } = await admin
       .from("expert_engagements")
-      .select("id, session_name, fee_amount, starts_on, ends_on, starts_time, ends_time, schedule_text, location_name")
+      .select("id, session_name, role_type, role_description, fee_amount, starts_on, ends_on, starts_time, ends_time, schedule_text, location_name")
       .in("id", createdIds);
     const items = itemRows ?? [];
     const feeValues = items.map((i) => i.fee_amount).filter((v): v is number => v !== null);
@@ -998,7 +1034,9 @@ export async function dispatchProjectEngagements(input: {
         expertName: expertRow?.name ?? null,
         programName: input.programName?.trim() || null,
         items: items.map((i) => ({
-          sessionName: i.session_name,
+          // "세션명 · 역할" — 전문가가 어떤 일인지 한눈에 (기획 지시 2026-12-26: 1. 강의, 2. 멘토링 …)
+          sessionName:
+            [i.session_name, roleTypeLabel(i.role_type) ?? i.role_description].filter(Boolean).join(" · ") || null,
           // 요청 시점 일정 문구 스냅샷(여러 날·회차·진행 방식) 우선 (2026-09-21)
           schedule: i.schedule_text ?? formatEventSchedule(i.starts_on, i.ends_on, i.starts_time, i.ends_time),
           terms: feeTermsToText(termsByEngagement.get(i.id)),
