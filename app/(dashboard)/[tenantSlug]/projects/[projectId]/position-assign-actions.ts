@@ -43,6 +43,7 @@ import {
   portalUrl,
 } from "@/lib/integrations/engagement-email";
 import { composeAcceptanceLetterMail, composeEngagementBundleMail } from "@/lib/email/mail-templates";
+import { issueAcceptanceLetterLink } from "@/lib/integrations/acceptance-letter-link";
 import { roleTypeLabel, formatKstDateTimeFull } from "@/lib/integrations/engagement-roles";
 import { generateLinkToken, hashLinkToken } from "@/lib/auth/tokens";
 import { buildPublicLink } from "@/lib/routing/links";
@@ -1290,7 +1291,11 @@ export async function sendAcceptanceLetters(input: {
       });
     }
 
+    // 수락서 공개 링크 (기획 지시 2026-12-26): 전문가 포털을 거치지 않는다 — 문자·메일의 링크에서 바로
+    // 확인·서명한다. 송부할 때마다 새 토큰(옛 링크는 닫힌다). 컬럼 미적용 DB면 포털 경로로 폴백.
     const letterPath = `/expert/engagements/${target.engagementId}/acceptance`;
+    const publicLetterUrl = await issueAcceptanceLetterLink(createAdminClient(), acceptance.id);
+    const letterUrl = publicLetterUrl ?? portalUrl(letterPath);
 
     await notifyExpert({
       expertId: target.expertId,
@@ -1312,8 +1317,8 @@ export async function sendAcceptanceLetters(input: {
           project.name,
           input.memo?.trim() || null,
           // 회사 명의 문자에 플랫폼 이름이 나오면 스미싱으로 오해된다 (§16)
-          "※ 아래 링크(전문가 포털)에서 수락서를 확인·승인해 주세요.",
-          portalUrl(letterPath),
+          "※ 아래 링크에서 수락서를 확인하고 서명·승인해 주세요 (로그인 없음).",
+          letterUrl,
         ]
           .filter(Boolean)
           .join("\n"),
@@ -1327,7 +1332,7 @@ export async function sendAcceptanceLetters(input: {
         expertName,
         projectName: project.name,
         memo: input.memo,
-        url: portalUrl(letterPath),
+        url: letterUrl,
       });
       await sendEngagementEmail({
         tenantId: auth.session.tenantId,

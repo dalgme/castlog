@@ -18,7 +18,6 @@ import {
   buildEngagementRequestSms,
   feeTermsLines,
 } from "@/lib/integrations/engagement-sms";
-import { portalUrl } from "@/lib/integrations/engagement-email";
 import {
   composeAcceptanceLetterMail,
   composeEngagementBundleMail,
@@ -280,8 +279,15 @@ export async function previewAcceptanceMessages(projectId: string, memo?: string
   const samples: MessagePreviewSample[] = [];
   for (const [engagementId, expertId] of Array.from(byEngagement.entries()).slice(0, 10)) {
     const expert = expertById.get(expertId);
-    const letterPath = `/expert/engagements/${engagementId}/acceptance`;
-    const url = portalUrl(letterPath);
+    // 수락서 공개 링크(/c)는 송부 시 전문가별로 발급된다 — 자리표시 링크로 보인다 (기획 2026-12-26)
+    const url = (() => {
+      try {
+        return buildPublicLink("acceptanceLetter", PLACEHOLDER_TOKEN);
+      } catch {
+        return `/c/${PLACEHOLDER_TOKEN}`;
+      }
+    })();
+    void engagementId;
     const mail = composeAcceptanceLetterMail({ tenantName, expertName: expert?.name ?? null, projectName: project.name, memo, url });
     samples.push({
       expertName: expert?.name ?? "전문가",
@@ -290,7 +296,7 @@ export async function previewAcceptanceMessages(projectId: string, memo?: string
       subject: mail.subject,
       text: mail.text,
       html: mail.html,
-      sms: [`[${tenantName}] 수락서 도착`, project.name, memo?.trim() || null, "※ 아래 링크(전문가 포털)에서 수락서를 확인·승인해 주세요.", url]
+      sms: [`[${tenantName}] 수락서 도착`, project.name, memo?.trim() || null, "※ 아래 링크에서 수락서를 확인하고 서명·승인해 주세요 (로그인 없음).", url]
         .filter(Boolean)
         .join("\n"),
       itemCount: 1,

@@ -13,7 +13,11 @@ import { buildPublicLink } from "@/lib/routing/links";
 import { generateLinkToken, hashLinkToken } from "@/lib/auth/tokens";
 import { ENGAGEMENT_EXPIRES_DAYS } from "@/lib/integrations/engagements";
 import { formatEventSchedule } from "@/lib/integrations/engagement-roles";
-import { feeTermsLines, sendEngagementSms } from "@/lib/integrations/engagement-sms";
+import { FEE_UNDECIDED_LINE, feeTermsLines, sendEngagementSms } from "@/lib/integrations/engagement-sms";
+import { sendEngagementEmail } from "@/lib/integrations/engagement-email";
+import { composeEngagementRequestMail } from "@/lib/email/mail-templates";
+import { formatKstDateTimeFull, roleTypeLabel } from "@/lib/integrations/engagement-roles";
+import { feeTermsFeeLine } from "@/lib/sessions/fees";
 import { loadEngagementFeeTerms } from "@/lib/integrations/engagement-terms";
 import {
   logEngagementEvent,
@@ -89,7 +93,7 @@ export async function remindEngagement(
   const { data: engagement } = await supabase
     .from("expert_engagements")
     .select(
-      "id, expert_id, project_id, status, program_name, starts_on, ends_on, starts_time, ends_time, schedule_text, location_name, token_expires_at, bundle_id"
+      "id, expert_id, project_id, status, program_name, session_name, role_type, role_description, fee_amount, event_summary, special_notes, starts_on, ends_on, starts_time, ends_time, schedule_text, location_name, location_address, token_expires_at, bundle_id"
     )
     .eq("id", engagementId)
     .maybeSingle();
@@ -201,9 +205,9 @@ export async function remindEngagement(
 
   // 재발송 문자도 섭외 요청 문자와 같은 조건(진행 방식·총 회차·회차당 시간·회차당 단가)을 싣는다
   // (기획 지시 2026-09-21). 조회 실패는 조건 없이 보낸다 — 재안내를 죽이지 않는다
-  const termLines = feeTermsLines(
-    await loadEngagementFeeTerms(supabase, engagementId).catch(() => null)
-  );
+  const feeTerms = await loadEngagementFeeTerms(supabase, engagementId).catch(() => null);
+  const termLines = feeTermsLines(feeTerms);
+  const consentUrl = buildPublicLink("engagementConsent", token);
 
   await sendEngagementSms({
     tenantId,
@@ -220,11 +224,51 @@ export async function remindEngagement(
       ...termLines,
       engagement.location_name ? `장소: ${engagement.location_name}` : null,
       `회신 마감: ${deadline}`,
-      buildPublicLink("engagementConsent", token),
+      consentUrl,
     ]
       .filter(Boolean)
       .join("\n"),
   });
+
+  // 재발송은 문자만 나가고 있었다 — 이메일도 함께 다시 보낸다 (렛츠 보고 2026-12-26). 첫 요청 메일과
+  // 같은 작성기·같은 정보량. 이메일이 없는 전문가는 sendEngagementEmail이 조용히 건너뛴다
+  {
+    const { data: expertRow } = await supabase.from("experts").select("name").eq("id", engagement.expert_id).maybeSingle();
+    const mail = composeEngagementRequestMail({
+      tenantName: tenant?.name ?? "기업",
+      expertName: expertRow?.name ?? null,
+      programName: engagement.program_name,
+      sessionName: engagement.session_name,
+      roleLabel: roleTypeLabel(engagement.role_type) ?? engagement.role_description,
+      schedule,
+      termLines,
+      feeFallbackLine: feeTermsFeeLine(feeTerms)
+        ? null
+        : engagement.fee_amount !== null
+          ? `의뢰비용: ${engagement.fee_amount.toLocaleString("ko-KR")}원`
+          : FEE_UNDECIDED_LINE,
+      locationLine: engagement.location_name
+        ? `${engagement.location_name}${engagement.location_address ? ` (${engagement.location_address})` : ""}`
+        : null,
+      eventSummary: engagement.event_summary,
+      specialNotes: engagement.special_notes,
+      deadlineText: formatKstDateTimeFull(expiresAt),
+      url: consentUrl,
+      acceptUrl: `${consentUrl}?intent=accept`,
+      declineUrl: `${consentUrl}?intent=decline`,
+    });
+    await sendEngagementEmail({
+      tenantId,
+      senderUserId: user.id,
+      expertId: engagement.expert_id,
+      subject: `[재안내] ${mail.subject}`,
+      body: `[재안내] 아직 회신이 없어 다시 안내드립니다. 이전 링크는 사용할 수 없으며 아래 새 링크로 회신해 주세요.\n\n${mail.text}`,
+      html: mail.html,
+      projectId: engagement.project_id,
+      engagementIds: [engagementId],
+      purpose: "engagement_request",
+    });
+  }
 
   await logAudit(supabase, user, {
     action: "engagement.remind",

@@ -262,7 +262,7 @@ export function composeEngagementBundleMail(params: {
   return { subject, text: textFromSpec(spec), html: renderMailHtml(spec) };
 }
 
-/** 수락서 송부 안내 — 수락서 자체는 포털에서 열린다 */
+/** 수락서 송부 안내 — 링크에서 바로 확인·서명한다 (기획 2026-12-26: 전문가 포털 미사용) */
 export function composeAcceptanceLetterMail(params: {
   tenantName: string;
   expertName: string | null;
@@ -281,8 +281,8 @@ export function composeAcceptanceLetterMail(params: {
     heading: "수락서가 도착했습니다",
     greeting: `${params.expertName ? `${params.expertName} 전문가님, ` : ""}${params.tenantName}에서 수락서를 보내드립니다. 내용을 확인하시고 승인(서명)을 완료해 주세요.`,
     rows,
-    paragraphs: ["수락서는 전문가 포털 화면에서 확인·승인하실 수 있습니다. 이 메일은 수락서가 도착했다는 안내이며, 수락서 자체는 첨부되지 않습니다."],
-    cta: { label: "수락서 확인 · 승인(서명)", url: params.url, note: "※ 전문가 포털 로그인(휴대폰 인증) 후 확인하실 수 있습니다." },
+    paragraphs: ["아래 버튼을 누르면 수락서 내용을 확인하고 그 자리에서 서명(스마트폰에서 직접 그리기 또는 서명·도장 이미지 올리기)하여 승인하실 수 있습니다. 별도 로그인은 없습니다."],
+    cta: { label: "수락서 확인 · 승인(서명)", url: params.url, note: "※ 승인하시면 참여가 확정됩니다. 링크는 승인 후 닫힙니다." },
     footnotes: ["문의는 이 메일에 회신하시거나 요청 기업 담당자에게 연락해 주세요."],
   };
   return { subject, text: textFromSpec(spec), html: renderMailHtml(spec) };

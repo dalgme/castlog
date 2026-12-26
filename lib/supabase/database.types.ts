@@ -2966,6 +2966,10 @@ export type Database = {
           schedule_text: string | null
 
           is_practice: boolean
+          letter_token_hash: string | null
+          letter_token_issued_at: string | null
+          letter_opened_at: string | null
+          signer_name: string | null
         }
         Insert: {
           accepted_at?: string
@@ -3017,6 +3021,10 @@ export type Database = {
           schedule_text?: string | null
 
           is_practice?: boolean
+          letter_token_hash?: string | null
+          letter_token_issued_at?: string | null
+          letter_opened_at?: string | null
+          signer_name?: string | null
         }
         Update: {
           accepted_at?: string
@@ -3068,6 +3076,10 @@ export type Database = {
           schedule_text?: string | null
 
           is_practice?: boolean
+          letter_token_hash?: string | null
+          letter_token_issued_at?: string | null
+          letter_opened_at?: string | null
+          signer_name?: string | null
         }
         Relationships: [
           {

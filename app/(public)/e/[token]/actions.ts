@@ -96,7 +96,7 @@ export async function submitRewrap(
   if (!withinRewrapWindow(eng.responded_at)) {
     return {
       ok: false,
-      error: "수락 후 시간이 지나 이 링크로는 키를 전달할 수 없습니다 (규칙). 전문가 포털에 로그인해 수락서 화면에서 전달해 주세요.",
+      error: "수락 후 시간이 지나 이 링크로는 키를 전달할 수 없습니다 (규칙). 요청 기업 담당자에게 연락해 지급 정보 등록 안내를 받아 주세요.",
     };
   }
   return saveRewrapResult(eng, input);

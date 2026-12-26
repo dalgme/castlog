@@ -5,8 +5,6 @@ import { useMemo, useState, useTransition } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { PortalGuide } from "@/components/expert/portal-guide";
-import type { ExpertPortalGuide } from "@/lib/integrations/expert-portal-guide";
 
 import { respondToEngagementBundle } from "./actions";
 
@@ -31,13 +29,10 @@ export type BundleFormItem = {
 export function BundleRespondForm({
   token,
   items,
-  guide,
   tenantName,
 }: {
   token: string;
   items: BundleFormItem[];
-  /** 수락 후 포털 안내 — 등록 상태별 문구 (없으면 생략) */
-  guide: ExpertPortalGuide | null;
   tenantName: string | null;
 }) {
   const [choices, setChoices] = useState<
@@ -98,19 +93,16 @@ export function BundleRespondForm({
               ` ${done.failedCount}건은 그 사이 상태가 바뀌어 처리되지 않았습니다 — 기업 담당자에게 확인해 주세요.`}
           </AlertDescription>
         </Alert>
-        {/* 묶음 수락은 주민번호 키 전달을 이 화면에서 하지 않는다 — 포털 수락서
-            화면에 정식 경로가 있다 (E2E 검수 전문가 P1-2). 등록 상태별 안내 */}
-        {done.accepted > 0 && guide && (
-          <PortalGuide guide={guide} tenantName={tenantName} mentionRewrap />
-        )}
-        {done.accepted > 0 && !guide && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            수락서 확인·승인과 지급 정보는{" "}
-            <a href="/login?tab=expert&next=%2Fexpert%2Fengagements" className="text-brand underline underline-offset-4">
-              전문가 포털
-            </a>
-            에서 휴대폰 인증으로 로그인해 진행할 수 있습니다.
-          </p>
+        {/* 다음 단계 — 수락서는 문자·메일 링크에서 확인·서명 (포털 없음, 기획 2026-12-26) */}
+        {done.accepted > 0 && (
+          <div className="rounded-lg border bg-secondary/40 p-3 text-xs leading-relaxed text-muted-foreground">
+            <p className="font-semibold text-foreground">다음 단계</p>
+            <p className="mt-1">
+              {tenantName ?? "요청 기업"}이(가) 수락서를 보내면 문자·메일로 링크가 옵니다. 그 링크에서 내용을 확인하고 스마트폰으로
+              서명(또는 서명·도장 이미지 올리기)하여 승인하시면 참여가 확정됩니다. 별도 가입이나 로그인은 없습니다.
+            </p>
+            <p className="mt-1">지급에 필요한 정보(계좌·소득 유형 등)는 {tenantName ?? "요청 기업"} 담당자가 별도로 안내합니다.</p>
+          </div>
         )}
       </div>
     );
@@ -257,7 +249,7 @@ export function BundleRespondForm({
       </ul>
       <p className="text-xs text-muted-foreground">
         건별로 수락/거절을 선택한 뒤 한 번에 회신됩니다. 수락 시 해당 건의
-        계약이 성립하며, 응답 내역은 기업과 전문가 포털에 기록됩니다.
+        계약이 성립하며, 응답 내역은 요청 기업에 기록됩니다.
       </p>
       {/* 하단 고정 요약·회신 바 — 건수가 많아도 진행 상황과 회신 버튼이 늘 보인다 */}
       <div className="sticky bottom-0 -mx-6 border-t bg-background/95 px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur">
