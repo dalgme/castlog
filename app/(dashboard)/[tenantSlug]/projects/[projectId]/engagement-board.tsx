@@ -276,6 +276,7 @@ export function EngagementBoard({
         revert: canRevert,
         finishRevising: canFinishRevising,
         clientMail: canClientMail,
+        dispatch: view.stage === "engaging" && !closedStage,
       },
     });
 

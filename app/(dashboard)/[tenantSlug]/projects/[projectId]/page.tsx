@@ -141,7 +141,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: { tenantSlug: string; projectId: string };
-  searchParams: { tab?: string };
+  searchParams: { tab?: string; view?: string };
 }) {
   const user = await requireRole([
     "platform_admin",
@@ -2358,6 +2358,7 @@ export default async function ProjectDetailPage({
             noticeTemplates={noticeTemplates}
             defaultNoticeBody={DEFAULT_NOTICE_BODY}
             noticesBySlot={Object.fromEntries(slotRows.map((s) => [s.id, s.notice]))}
+            view={searchParams.view === "expert" ? "expert" : "session"}
             sessions={slotRows
               .filter((s) => !modules.approvals || approvedPlanIdBySlot.has(s.id) || (planSlotStates?.[s.id] ?? "none") !== "none")
               .map((s) => ({

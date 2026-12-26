@@ -208,6 +208,13 @@ export function DispatchDialog({
             )}
           </DialogDescription>
         </DialogHeader>
+        {(slotIds?.length || positionIds?.length) && !result ? (
+          <p className="rounded-md border border-sky-200 bg-sky-50 p-2 text-xs leading-relaxed text-sky-900">
+            같은 전문가가 이 프로젝트의 <b>다른 섭외진행 세션</b>에서도 발송 대상이면 그 세션까지 한 통으로 묶어
+            보냅니다. 전문가는 “1. 강의 · 2. 멘토링 · 3. 심사”처럼 한 번에 보고 건별로 수락하며, 수락은 세션마다
+            반영됩니다.
+          </p>
+        ) : null}
 
         {error && (
           <Alert variant="destructive">

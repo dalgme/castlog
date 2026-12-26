@@ -71,6 +71,8 @@ export type SessionCardData = {
     finishRevising: boolean;
     /** 발주처 검토 메일을 보낼 수 있는가 (결재 완료·보완 재검토·검토 중 재발송) */
     clientMail: boolean;
+    /** 섭외진행 중 — 도구막대의 다중 세션 발송(전문가별 묶음)에 포함 */
+    dispatch: boolean;
   };
 };
 
@@ -117,7 +119,7 @@ export function EngagementSessionBoard({
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const selectable = useMemo(
-    () => sessions.filter((s) => s.can.submit || s.can.start || s.can.clientMail).map((s) => s.slotId),
+    () => sessions.filter((s) => s.can.submit || s.can.start || s.can.clientMail || s.can.dispatch).map((s) => s.slotId),
     [sessions]
   );
   const allChecked = selectable.length > 0 && selectable.every((id) => selected.includes(id));
@@ -126,6 +128,8 @@ export function EngagementSessionBoard({
   const startIds = selectedSessions.filter((s) => s.can.start).map((s) => s.slotId);
   const startSkips = selectedSessions.some((s) => s.can.start && s.can.startSkipsChange);
   const clientMailSlots = selectedSessions.filter((s) => s.can.clientMail).map((s) => ({ slotId: s.slotId, label: s.title }));
+  const dispatchSessions = selectedSessions.filter((s) => s.can.dispatch);
+  const dispatchCount = dispatchSessions.reduce((n, s) => n + s.dispatchable, 0);
 
   const toggle = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((v) => v !== id) : [...cur, id]));
@@ -187,6 +191,29 @@ export function EngagementSessionBoard({
                 }
                 skipsChangeApproval={startSkips}
               />
+              <DispatchDialog
+                projectId={projectId}
+                projectName={projectName}
+                defaultSummary={projectDescription}
+                targetCount={dispatchCount}
+                expertsLite={expertsLite}
+                disabled={dispatchSessions.length === 0 || dispatchCount === 0}
+                disabledReason={
+                  selected.length === 0
+                    ? "세션을 선택하세요 (섭외진행 세션)"
+                    : dispatchSessions.length === 0
+                      ? "선택한 세션 중 섭외진행 중인 세션이 없습니다"
+                      : "선택한 세션에 지금 보낼 자리가 없습니다 (이미 요청·수락됨)"
+                }
+                triggerLabel={
+                  expertsLite
+                    ? `섭외 요청 기록 (${dispatchSessions.length}세션)`
+                    : `섭외 요청 발송 (${dispatchSessions.length}세션 · 전문가별 묶음)`
+                }
+                slotIds={dispatchSessions.map((s) => s.slotId)}
+                sessionLabel={dispatchSessions.length === 1 ? dispatchSessions[0]?.title ?? null : `${dispatchSessions.length}개 세션`}
+                size="sm"
+              />
               {clientReview && (
                 <ClientReviewMailDialog
                   projectId={projectId}
@@ -232,7 +259,7 @@ export function EngagementSessionBoard({
       <ul className="space-y-3">
         {sessions.map((s) => {
           const tone = SESSION_STAGE_TONE[s.view.stage];
-          const checkable = s.can.submit || s.can.start || s.can.clientMail;
+          const checkable = s.can.submit || s.can.start || s.can.clientMail || s.can.dispatch;
           const isSelected = selected.includes(s.slotId);
           return (
             <li
