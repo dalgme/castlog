@@ -13,6 +13,11 @@ import {
   scheduleFromRow,
   type SlotScheduleRow,
 } from "@/lib/integrations/slot-schedule";
+import { sessionDispatchGate } from "@/lib/integrations/session-stage";
+import {
+  loadSlotWorkStage,
+  resetWorkStageAfterApproval,
+} from "@/lib/integrations/session-stage-server";
 
 /**
  * 섭외계획 품의 (operations ↔ approvals — CLAUDE.md 1-2-6)
@@ -950,6 +955,15 @@ export async function assertSlotEditable(
     .eq("id", slotId)
     .maybeSingle();
   if (!slot) return { ok: true }; // 존재 여부는 호출자가 판정한다
+  // 섭외진행 중(담당자가 단계를 켠 세션)은 잠근다 — '보완으로 되돌리기'가 편집의 문이다 (기획 2026-12-26 §2-2)
+  const work = await loadSlotWorkStage(slotId);
+  if (work.workStage === "engaging") {
+    return {
+      ok: false,
+      error:
+        "이 세션은 섭외진행 중이라 후보·순위·예정가·필요인원이 잠겨 있습니다 (규칙). 세션 카드의 ‘보완으로 되돌리기’를 누른 뒤 편집하세요.",
+    };
+  }
   const modules = await getTenantModules();
   const gate = await evaluatePlanGate(slot.project_id, modules.approvals);
   if (!gate.required) return { ok: true };
@@ -982,12 +996,18 @@ export async function assertEngagementAllowed(
   if (!projectId) return { ok: true };
 
   const gate = await evaluatePlanGate(projectId, approvalsEnabled);
-  if (!gate.required) return { ok: true };
   if (slotId) {
-    const state = gate.slotStates[slotId] ?? "none";
-    if (state === "approved") return { ok: true };
-    return { ok: false, error: describeSlotPlanState(state) };
+    // 세션 단계 모델 (기획 2026-12-26): 결재 상태 + 담당자가 켠 '섭외진행'을 함께 본다.
+    // 변경 품의 생략(§8-1)도 여기서 통과한다 — changed + engaging
+    const work = await loadSlotWorkStage(slotId);
+    const verdict = sessionDispatchGate({
+      planState: gate.required ? (gate.slotStates[slotId] ?? "none") : "module_off",
+      workStage: work.workStage,
+      workStageKnown: work.known,
+    });
+    return verdict.ok ? { ok: true } : { ok: false, error: verdict.reason };
   }
+  if (!gate.required) return { ok: true };
   if (!gate.allowed) return { ok: false, error: gate.message };
   return { ok: true };
 }
@@ -1284,6 +1304,16 @@ export async function onEngagementPlanApprovalResolved(
       })
       .eq("id", plan.id);
   }
+
+  // 세션 단계 (기획 2026-12-26 §2-2): 결재가 끝난 세션의 '클릭 단계'를 비운다 —
+  // 승인이면 담당자가 '결재 완료'에서 섭외진행·발주처 검토를 다시 고르고, 반려면 보완이 된다
+  await resetWorkStageAfterApproval({
+    planId: plan.id,
+    tenantId: plan.tenant_id,
+    projectId: plan.project_id,
+    outcome,
+    note: rejectionNote,
+  });
 
   await admin.from("audit_logs").insert({
     tenant_id: plan.tenant_id,

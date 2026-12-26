@@ -18,10 +18,6 @@ export const PROJECT_TAB_KEYS = [
   "checklist",
   "quote",
   "experts",
-  "list",
-  "client",
-  "adjust",
-  "engage",
   "confirmed",
   "mail",
   "closing",
@@ -77,49 +73,15 @@ const TAB_DEFS: readonly {
   // '세션 확인' 탭은 삭제 (기획 지시 2026-09-21) — 세션은 기본설정 캘린더·섭외후보 등록에서,
   // 안내문자는 섭외 확정 탭에서 전문가별로. 옛 링크(?tab=sessions)는 첫 탭으로 돌아간다
   {
+    // 섭외후보 등록 (기획 승인 2026-12-26 — 탭 통합): 후보 등록 → 내부결재 → 보완 → 발주처 검토 → 섭외진행까지
+    // 세션 카드 하나에서. 구 '리스트 작성·발주처 검토·섭외후보 조정·승인 목록 및 섭외 진행' 4탭을 흡수했다.
+    // 옛 링크(?tab=list|client|adjust|engage)는 이 탭으로 온다 (resolveProjectTab)
     key: "experts",
     label: "섭외후보 등록",
     needsExperts: true,
     activeClass: "border-orange-600 bg-orange-600 text-white shadow-sm",
     idleClass:
       "border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100",
-  },
-  {
-    // 리스트 작성 (기획 승인 2026-11-07 — 섭외 프로세스 고도화 2단계): 등록한 후보를 문서로 묶어
-    // 자격메모를 채우고 상무·대표의 내부 검토를 받는다. 3단계 발주처 검토·4단계 후보 조정이 뒤따른다
-    key: "list",
-    label: "리스트 작성",
-    needsExperts: true,
-    activeClass: "border-yellow-600 bg-yellow-600 text-white shadow-sm",
-    idleClass:
-      "border-yellow-200 bg-yellow-50 text-yellow-800 hover:bg-yellow-100",
-  },
-  {
-    // 발주처 검토 (기획 승인 2026-11-07 — 3단계): 내부 검토 완료 리스트를 비밀번호 웹문서(/l)로 발주처에 보내고 회신을 받는다
-    key: "client",
-    label: "발주처 검토",
-    needsExperts: true,
-    activeClass: "border-cyan-700 bg-cyan-700 text-white shadow-sm",
-    idleClass: "border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100",
-  },
-  {
-    // 섭외후보 조정 (기획 승인 2026-11-07 — 4단계): 내부·발주처 의견을 보며 후보를 고치고
-    // '섭외 품의서 자동 작성 및 송신'으로 품의를 올리는 유일한 자리 (등록 탭의 품의 버튼은 없다)
-    key: "adjust",
-    label: "섭외후보 조정",
-    needsExperts: true,
-    activeClass: "border-violet-600 bg-violet-600 text-white shadow-sm",
-    idleClass: "border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100",
-  },
-  {
-    // 승인 목록 및 섭외 진행 (기획 확정 2026-08-30 — 37번): 품의가 승인된 뒤
-    // 실제 섭외(문자 발송·수락서)를 하는 자리. 후보 등록과 실행을 탭으로 나눈다
-    key: "engage",
-    label: "승인 목록 및 섭외 진행",
-    needsExperts: true,
-    activeClass: "border-fuchsia-600 bg-fuchsia-600 text-white shadow-sm",
-    idleClass:
-      "border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 hover:bg-fuchsia-100",
   },
   {
     // 섭외 확정 (기획 지시 2026-09-21) — 계약이 성립한 전문가 명단. 계획 인원이
@@ -176,6 +138,10 @@ export function resolveProjectTab(
   /** 대표·PM 전용 탭(참여율 배분)을 볼 수 있는가 — 아니면 첫 탭으로 */
   canSeeExecOnly = true
 ): ProjectTabKey {
+  // 통합된 옛 섭외 탭 (2026-12-26) — 저장된 링크·북마크가 살아 있도록 섭외후보 등록으로
+  if (raw === "list" || raw === "client" || raw === "adjust" || raw === "engage") {
+    return hasExperts ? "experts" : "overview";
+  }
   const found = TAB_DEFS.find((t) => t.key === raw);
   if (!found) return "overview";
   if (found.needsExperts && !hasExperts) return "overview";

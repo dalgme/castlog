@@ -110,7 +110,7 @@ export async function getMyWork(
           projectName: listProjectName.get(list.project_id) ?? null,
           dueOn,
           daysLeft: daysBetween(today, dueOn),
-          href: `/${tenantSlug}/projects/${list.project_id}?tab=list`,
+          href: `/${tenantSlug}/projects/${list.project_id}?tab=experts`,
           note: "후보별 의견을 남기고 '검토 완료'를 눌러 주세요. 담당자는 검토가 끝나야 발주처 검토로 넘어갑니다.",
         });
       }
@@ -230,7 +230,7 @@ export async function getMyWork(
           projectName: projectNameById.get(l.project_id) ?? null,
           dueOn: at,
           daysLeft: daysBetween(today, at),
-          href: `/${tenantSlug}/projects/${l.project_id}?tab=client`,
+          href: `/${tenantSlug}/projects/${l.project_id}?tab=experts`,
           note: "발주처 의견을 확인하고 ‘검토 마치고 다음 단계’로 후보 조정에 넘기세요.",
         });
       }
