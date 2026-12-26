@@ -63,7 +63,8 @@ export const PUBLIC_LINK_PATHS = {
   unsubscribe: "u", // 수신거부 — 광고성 발송 시 법적 필수
   externalSend: "x", // 외부 송신 — 전문가가 외부로 보낸 서류 다운로드(만료 링크)
   publicProfile: "p", // 전문가 공개 프로필 / 미니 이력서 (공유·QR)
-  clientReview: "l", // 발주처 검토 웹문서 — 섭외 후보 리스트, 비밀번호 보호 (기획 2026-11-07)
+  clientReview: "l", // 발주처 검토 웹문서 — 섭외 후보 리스트 · 섭외계획 검토 회신 (기획 2026-11-07 · 2026-12-26)
+  acceptanceLetter: "c", // 수락서 확인·서명 — 전문가 포털 없이 공개 링크로 (기획 2026-12-26; 구 '위촉장서명' 예약 자리)
 } as const;
 
 export type PublicLinkKind = keyof typeof PUBLIC_LINK_PATHS;

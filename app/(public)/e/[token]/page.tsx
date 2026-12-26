@@ -28,9 +28,6 @@ import { loadEngagementTermsAndSchedule } from "@/lib/integrations/engagement-te
 import { feeTermsFeeLine } from "@/lib/sessions/fees";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-import { getExpertPortalGuide } from "@/lib/integrations/expert-portal-guide";
-import { withinRewrapWindow } from "@/lib/integrations/rrn-rewrap";
-import { PortalGuide } from "@/components/expert/portal-guide";
 
 import { EngagementRespondForm } from "./respond-form";
 
@@ -107,14 +104,6 @@ export default async function EngagementConsentPage({
           summary.endsTime
         ))
       : null;
-    // 이미 수락한 링크를 다시 연 전문가 — 다음 단계(포털)를 등록 상태별로 안내.
-    // 토큰이 영구 열쇠가 되지 않도록 재래핑과 같은 창(72h) 안에서만 (리뷰 H1)
-    const failGuide =
-      summary?.respondedAs === "accepted" &&
-      summary.expertId &&
-      withinRewrapWindow(summary.respondedAt)
-        ? await getExpertPortalGuide(summary.expertId)
-        : null;
     return shell(
       <Card className="w-full max-w-md">
         <CardHeader>
@@ -165,19 +154,11 @@ export default async function EngagementConsentPage({
                   </p>
                 )}
             </div>
-            {failGuide ? (
-              <PortalGuide
-                guide={failGuide}
-                tenantName={summary.tenantName || null}
-                mentionRewrap
-              />
+            {summary.respondedAs === "accepted" ? (
+              <NextStepNote tenantName={summary.tenantName || null} />
             ) : (
               <p className="text-xs leading-relaxed text-muted-foreground">
-                자세한 내역과 수락서는{" "}
-                <a href="/expert" className="text-brand underline underline-offset-4">
-                  전문가 포털
-                </a>
-                에서 휴대폰 인증으로 로그인해 확인할 수 있습니다.
+                문의는 요청 기업 담당자에게 연락해 주세요.
               </p>
             )}
           </CardContent>
@@ -190,8 +171,6 @@ export default async function EngagementConsentPage({
   const { engagement, tenantName, projectName, expertName } = lookup;
   // 전문가가 이 화면에서 만나는 상대는 캐스트로그가 아니라 그 회사다 (§16)
   const brand = await getPublicTenantBrand(engagement.tenant_id);
-  // 수락 후 포털 안내 — 등록 상태(미가입/기업 사전등록/가입)별 문구
-  const portalGuide = await getExpertPortalGuide(engagement.expert_id);
   // 섭외 조건(진행 방식·회차·단가·총액) + 정식 일정 — 문자와 같은 문구 (보정 2026-11-07).
   // 자리 없이 만든 건(직접 섭외)은 null → 섭외 건의 스냅샷으로 폴백
   const live = await loadEngagementTermsAndSchedule(createAdminClient(), engagement.id).catch(() => null);
@@ -320,12 +299,26 @@ export default async function EngagementConsentPage({
         )}
         <EngagementRespondForm
           token={params.token}
-          guide={portalGuide}
           tenantName={tenantName}
           initialIntent={initialIntent}
         />
       </CardContent>
     </Card>,
     brand
+  );
+}
+
+/** 수락 뒤 다음 단계 안내 — 전문가 포털 없이, 수락서는 문자·메일 링크에서 확인·서명한다 (기획 2026-12-26) */
+function NextStepNote({ tenantName }: { tenantName: string | null }) {
+  const company = tenantName ?? "요청 기업";
+  return (
+    <div className="rounded-lg border bg-secondary/40 p-3 text-xs leading-relaxed text-muted-foreground">
+      <p className="font-semibold text-foreground">다음 단계</p>
+      <p className="mt-1">
+        {company}가 수락서를 보내면 문자·메일로 링크가 옵니다. 그 링크에서 수락서 내용을 확인하고 스마트폰으로 서명(또는 서명·도장
+        이미지 올리기)하여 승인하시면 참여가 확정됩니다. 별도 가입이나 로그인은 없습니다.
+      </p>
+      <p className="mt-1">지급에 필요한 정보(계좌·소득 유형 등)는 {company} 담당자가 별도로 안내합니다.</p>
+    </div>
   );
 }

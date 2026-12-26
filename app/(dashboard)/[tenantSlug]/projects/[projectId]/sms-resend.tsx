@@ -167,15 +167,15 @@ export function ResendSmsButton({
           variant="outline"
           size={size === "xs" ? "sm" : size}
           className={cn(size === "xs" && "h-7 px-2 text-[11px]")}
-          title="섭외 요청 문자를 다시 보냅니다"
+          title="섭외 요청을 문자·메일로 다시 보냅니다 (새 링크)"
         >
           <RefreshCw className="mr-1 h-3 w-3" aria-hidden />
-          재발송
+          재발송 (문자·메일)
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{expertName}에게 섭외 문자를 다시 보낼까요?</DialogTitle>
+          <DialogTitle>{expertName}에게 섭외 요청을 다시 보낼까요? (문자·메일)</DialogTitle>
           <DialogDescription>
             같은 섭외 건의 동의 링크를 새로 발급해 문자로 보내고, 회신 마감을
             연장합니다. 이전 링크는 사용할 수 없게 됩니다. 새 섭외 건이 생기지는
@@ -269,11 +269,11 @@ export function ResendSlotButton({
           title={
             waitingCount === 0
               ? "회신을 기다리는 요청이 없습니다"
-              : "회신 대기 중인 전원에게 섭외 문자를 다시 보냅니다"
+              : "회신 대기 중인 전원에게 섭외 요청을 문자·메일로 다시 보냅니다"
           }
         >
           <RefreshCw className="mr-1 h-3 w-3" aria-hidden />
-          회신 대기 {waitingCount}명 재발송
+          회신 대기 {waitingCount}명 재발송 (문자·메일)
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">
