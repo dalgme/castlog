@@ -24,9 +24,10 @@ import { isPrePlanStage, type ProjectStage } from "@/lib/integrations/project-st
 import {
   assertSlotEditable,
   buildPlanSnapshot,
-  describeSlotPlanState,
   evaluatePlanGate,
 } from "@/lib/integrations/engagement-plans";
+import { sessionDispatchGate } from "@/lib/integrations/session-stage";
+import { loadSlotWorkStages } from "@/lib/integrations/session-stage-server";
 import { submitEngagementPlan as submitPlanRecord } from "./plan-actions";
 import {
   createEngagementAcceptance,
@@ -464,12 +465,15 @@ export async function submitEngagementPlan(
     "plan_approved",
     "requesting",
     "accepted_all",
+    // 세션 단계 모델 (기획 2026-12-26): 수락서 송부·확정 뒤에도 새 세션·보완 세션의 품의는 올라간다
+    "letters_sent",
+    "confirmed",
   ];
   if (!SUBMITTABLE_STAGES.includes(state.stage)) {
     return {
       ok: false,
       error:
-        "수락서 송부 이후·종료 단계에서는 섭외계획 품의를 올릴 수 없습니다 (규칙). 추가 섭외는 코드넘버별 개별 요청으로 진행해 주세요.",
+        "종료·지급 단계에서는 섭외계획 품의를 올릴 수 없습니다 (규칙). 추가 섭외는 코드넘버별 개별 요청으로 진행해 주세요.",
     };
   }
   // 세션을 골라 부분 상신하는 경우(22번)에는 전체 배정 완료를 요구하지 않는다 —
@@ -610,25 +614,40 @@ export async function dispatchProjectEngagements(input: {
 
   const state = await getProjectEngagementState(input.projectId);
   if (!state) return { ok: false, error: "프로젝트를 찾을 수 없습니다." };
-  // 최초 발송 뒤에도 보완(추가) 품의로 승인된 세션의 배정 자리는 다시 일괄
-  // 발송할 수 있다 (감사 P2-1 — 이전에는 plan_approved에서만 열려 추가 세션은
-  // 코드별 단건 요청만 가능했다). 수락서 송부 이후에는 닫는다.
+  // 세션 단계 모델 (기획 2026-12-26): 발송 가능 여부는 세션마다 판정한다(아래 slot gate).
+  // 프로젝트 단계로는 종료·지급 구간만 막는다 — 수락서 송부 뒤 추가된 세션도 그 세션의
+  // '섭외진행 시작'을 누르면 보낼 수 있어야 한다.
+  const sessionScoped = Boolean(
+    (input.slotIds && input.slotIds.length > 0) || onlyPositions
+  );
   if (
+    state.stage === "closing" ||
+    state.stage === "settlement_review" ||
+    state.stage === "settled"
+  ) {
+    return {
+      ok: false,
+      error: "종료·지급 단계에서는 섭외 요청을 보낼 수 없습니다 (규칙).",
+    };
+  }
+  if (
+    !sessionScoped &&
     state.stage !== "plan_approved" &&
     !REDISPATCH_STAGES.includes(state.stage)
   ) {
     return {
       ok: false,
-      error:
-        isPrePlanStage(state.stage)
-          ? "섭외 품의를 먼저 상신·승인받아야 합니다 (규칙). ‘섭외후보 조정’ 탭에서 품의서를 자동 작성해 상신하세요."
-          : state.stage === "plan_review"
-            ? "섭외 품의가 결재 진행 중입니다. 승인 후 발송할 수 있습니다."
-            : "수락서 송부 이후에는 일괄 발송을 쓸 수 없습니다 (규칙). 추가 섭외는 코드넘버별 개별 요청으로 진행해 주세요.",
+      error: isPrePlanStage(state.stage)
+        ? "아직 섭외진행 단계의 세션이 없습니다 (상태 미충족). 세션 카드에서 ‘섭외진행 시작’을 누른 뒤 보내 주세요."
+        : state.stage === "plan_review"
+          ? "섭외 품의가 결재 진행 중입니다. 승인 후 발송할 수 있습니다."
+          : "수락서 송부 이후에는 프로젝트 전체 일괄 발송을 쓸 수 없습니다 (규칙). 세션 카드에서 세션별로 보내 주세요.",
     };
   }
 
   const supabase = createClient();
+  // 세션별 '섭외진행' 선택 (work_stage) — 컬럼이 없는 DB면 단계 클릭 요건을 적용하지 않는다
+  const workStages = await loadSlotWorkStages(input.projectId, supabase);
 
   const { data: allSlots } = await supabase
     .from("engagement_slots")
@@ -640,8 +659,10 @@ export async function dispatchProjectEngagements(input: {
       : (allSlots ?? []);
   const slotIds = slots.map((s) => s.id);
   // 요청중·확정·거절 흔적(open + assigned_expert_id)까지 함께 읽는다 — 재발송
-  // 모드에서는 이력이 있는 세션을 통째로 건너뛰어야 예비 후보에게 새지 않는다
-  const redispatch = state.stage !== "plan_approved";
+  // 모드에서는 이력이 있는 세션을 통째로 건너뛰어야 예비 후보에게 새지 않는다.
+  // 세션 카드에서 세션을 지정해 보내는 경우(2026-12-26)는 담당자가 그 세션을 보고
+  // 누르는 것이므로 순위 상위 (필요인원 − 요청중·확정)명 규칙을 그대로 쓴다
+  const redispatch = !sessionScoped && state.stage !== "plan_approved";
   const { data: positions } = slotIds.length
     ? await supabase
         .from("engagement_slot_positions")
@@ -695,14 +716,15 @@ export async function dispatchProjectEngagements(input: {
         )
       : pickDispatchTargets(sorted, slot.required_count, redispatch);
     if (onlyPositions && slotTargets.length === 0) continue;
-    const slotState = slotStates ? (slotStates[slot.id] ?? "none") : "approved";
-    if (slotState !== "approved") {
+    // 세션 단계 게이트 (기획 2026-12-26): 결재 상태 + '섭외진행 시작' 여부. 변경 품의 생략(§8-1) 포함
+    const verdict = sessionDispatchGate({
+      planState: slotStates ? (slotStates[slot.id] ?? "none") : "module_off",
+      workStage: workStages.bySlot.get(slot.id)?.workStage ?? null,
+      workStageKnown: workStages.known,
+    });
+    if (!verdict.ok) {
       for (const p of slotTargets) {
-        failed.push({
-          code: p.code,
-          reason: describeSlotPlanState(slotState),
-          kind: "rule",
-        });
+        failed.push({ code: p.code, reason: verdict.reason, kind: "rule" });
       }
       continue;
     }

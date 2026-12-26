@@ -247,18 +247,8 @@ export default async function EngagementStatusPage({
                     className="flex flex-wrap items-center gap-2 py-2 text-sm"
                   >
                     <Link
-                      // 결재 전은 후보 등록 탭, 결재 뒤는 섭외 진행 탭이 실행 자리 (37번)
-                      href={`/${params.tenantSlug}/projects/${p.id}?tab=${
-                        p.stage === "assigning"
-                          ? "experts"
-                          : p.stage === "list_review"
-                            ? "list"
-                            : p.stage === "client_review"
-                              ? "client"
-                              : p.stage === "adjusting" || p.stage === "plan_review"
-                                ? "adjust"
-                                : "engage"
-                      }`}
+                      // 후보 등록부터 섭외진행까지 한 탭에서 (탭 통합 2026-12-26)
+                      href={`/${params.tenantSlug}/projects/${p.id}?tab=experts`}
                       className="font-medium text-brand underline-offset-4 hover:underline"
                     >
                       {p.name}

@@ -2284,6 +2284,261 @@ export type Database = {
         }
         Relationships: []
       }
+      engagement_slot_stage_events: {
+        Row: {
+          id: string
+          tenant_id: string
+          project_id: string
+          slot_id: string
+          stage: string
+          prev_stage: string | null
+          source: string
+          note: string | null
+          actor_user_id: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          project_id: string
+          slot_id: string
+          stage: string
+          prev_stage?: string | null
+          source: string
+          note?: string | null
+          actor_user_id?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          project_id?: string
+          slot_id?: string
+          stage?: string
+          prev_stage?: string | null
+          source?: string
+          note?: string | null
+          actor_user_id?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      project_client_contacts: {
+        Row: {
+          id: string
+          tenant_id: string
+          project_id: string
+          name: string
+          email: string
+          phone: string | null
+          org: string | null
+          is_active: boolean
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          project_id: string
+          name: string
+          email: string
+          phone?: string | null
+          org?: string | null
+          is_active?: boolean
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          project_id?: string
+          name?: string
+          email?: string
+          phone?: string | null
+          org?: string | null
+          is_active?: boolean
+          created_by?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      client_plan_reviews: {
+        Row: {
+          id: string
+          tenant_id: string
+          project_id: string
+          round: number
+          token_hash: string
+          subject: string
+          recipient_name: string | null
+          recipient_email: string
+          send_method: string
+          greeting: string | null
+          sent_by: string | null
+          sent_at: string
+          opened_at: string | null
+          last_replied_at: string | null
+          revoked_at: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          project_id: string
+          round?: number
+          token_hash: string
+          subject: string
+          recipient_name?: string | null
+          recipient_email: string
+          send_method?: string
+          greeting?: string | null
+          sent_by?: string | null
+          sent_at?: string
+          opened_at?: string | null
+          last_replied_at?: string | null
+          revoked_at?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          project_id?: string
+          round?: number
+          token_hash?: string
+          subject?: string
+          recipient_name?: string | null
+          recipient_email?: string
+          send_method?: string
+          greeting?: string | null
+          sent_by?: string | null
+          sent_at?: string
+          opened_at?: string | null
+          last_replied_at?: string | null
+          revoked_at?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
+      client_plan_review_sessions: {
+        Row: {
+          id: string
+          tenant_id: string
+          review_id: string
+          slot_id: string | null
+          slot_label: string
+          schedule_text: string | null
+          location_name: string | null
+          role_text: string | null
+          required_count: number
+          staff_memo: string | null
+          sort_order: number
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          review_id: string
+          slot_id?: string | null
+          slot_label: string
+          schedule_text?: string | null
+          location_name?: string | null
+          role_text?: string | null
+          required_count?: number
+          staff_memo?: string | null
+          sort_order?: number
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          review_id?: string
+          slot_id?: string | null
+          slot_label?: string
+          schedule_text?: string | null
+          location_name?: string | null
+          role_text?: string | null
+          required_count?: number
+          staff_memo?: string | null
+          sort_order?: number
+        }
+        Relationships: []
+      }
+      client_plan_review_candidates: {
+        Row: {
+          id: string
+          tenant_id: string
+          review_id: string
+          review_session_id: string
+          position_id: string | null
+          expert_id: string | null
+          rank: number
+          is_target: boolean
+          name: string
+          affiliation: string | null
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          review_id: string
+          review_session_id: string
+          position_id?: string | null
+          expert_id?: string | null
+          rank?: number
+          is_target?: boolean
+          name: string
+          affiliation?: string | null
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          review_id?: string
+          review_session_id?: string
+          position_id?: string | null
+          expert_id?: string | null
+          rank?: number
+          is_target?: boolean
+          name?: string
+          affiliation?: string | null
+        }
+        Relationships: []
+      }
+      client_plan_review_replies: {
+        Row: {
+          id: string
+          tenant_id: string
+          review_id: string
+          slot_id: string | null
+          review_session_id: string | null
+          body: string
+          respondent_name: string | null
+          source: string
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          tenant_id: string
+          review_id: string
+          slot_id?: string | null
+          review_session_id?: string | null
+          body: string
+          respondent_name?: string | null
+          source?: string
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          tenant_id?: string
+          review_id?: string
+          slot_id?: string | null
+          review_session_id?: string | null
+          body?: string
+          respondent_name?: string | null
+          source?: string
+          created_by?: string | null
+          created_at?: string
+        }
+        Relationships: []
+      }
       approval_attachments: {
         Row: {
           id: string
@@ -2411,10 +2666,18 @@ export type Database = {
           hourly_fee_offline: number | null
           completed_at: string | null
           completed_by: string | null
+          work_stage: string | null
+          work_stage_note: string | null
+          work_stage_at: string | null
+          work_stage_by: string | null
         }
         Insert: {
           completed_at?: string | null
           completed_by?: string | null
+          work_stage?: string | null
+          work_stage_note?: string | null
+          work_stage_at?: string | null
+          work_stage_by?: string | null
           date_kind?: string
           hours_per_session?: number | null
           end_starts_time?: string | null
@@ -2452,6 +2715,10 @@ export type Database = {
         Update: {
           completed_at?: string | null
           completed_by?: string | null
+          work_stage?: string | null
+          work_stage_note?: string | null
+          work_stage_at?: string | null
+          work_stage_by?: string | null
           date_kind?: string
           hours_per_session?: number | null
           end_starts_time?: string | null

@@ -19,10 +19,7 @@ import {
   type AssignmentRole,
 } from "@/lib/integrations/assignment-roles";
 import { getProjectDashboard } from "@/lib/integrations/project-dashboard";
-import {
-  getProjectEngagementState,
-  buildEngagementPlanDraft,
-} from "@/lib/integrations/project-engagement";
+import { getProjectEngagementState } from "@/lib/integrations/project-engagement";
 import { getCanceledExpertByPositionCode } from "@/lib/integrations/urgent-cancellations";
 import { DEFAULT_NOTICE_BODY } from "@/lib/integrations/notice-constants";
 import { getTenantModules, isExpertsLite } from "@/lib/modules/server";
@@ -83,29 +80,16 @@ import { ProjectCalendar } from "./project-calendar";
 import { loadSlotDates, scheduleFromRow } from "@/lib/integrations/slot-schedule";
 import { BudgetPanel } from "./budget-panel";
 import { ProjectDashboardCards } from "./project-dashboard-cards";
-import {
-  EngagementPlanPanel,
-  type PlanPanelState,
-} from "./engagement-plan-panel";
+import type { PlanPanelState } from "./engagement-plan-panel";
 import { ProjectTabs, resolveProjectTab } from "./project-tabs";
 import { ChecklistTab } from "./checklist-tab";
 import { QuoteTab } from "./quote-tab";
 import { getProjectSettlement } from "@/lib/integrations/project-settlement";
-import {
-  EngagementWorkbench,
-  type UnlinkedEngagement,
-} from "./engagement-workbench";
-import {
-  EngagementProgress,
-  type ApprovedPlanRow,
-  type ApprovedPlanSession,
-  type ProgressRow,
-} from "./engagement-progress";
-import { CandidateListTab } from "./candidate-list-tab";
-import { loadCandidateListTab } from "@/lib/integrations/candidate-lists";
-import { ClientReviewTab } from "./client-review-tab";
-import { loadClientReviewTab } from "@/lib/integrations/client-review";
-import { AdjustTab } from "./adjust-tab";
+import type { UnlinkedEngagement } from "./engagement-workbench";
+import type { ApprovedPlanRow, ApprovedPlanSession, ProgressRow } from "./engagement-progress";
+import { EngagementBoard } from "./engagement-board";
+import type { SessionStageEventView } from "./session-stage-buttons";
+import { loadSlotStageEvents, loadSlotWorkStages } from "@/lib/integrations/session-stage-server";
 import { loadAdjustTab } from "@/lib/integrations/adjust-tab";
 import { MailLedgerTab } from "./mail-ledger-tab";
 import { loadProjectMailLedger } from "@/lib/integrations/mail-ledger";
@@ -113,10 +97,6 @@ import { EngagementHistoryBoardView } from "./engagement-history-board";
 import { loadEngagementHistoryBoard } from "@/lib/integrations/engagement-history";
 import { EngagementConfirmed } from "./engagement-confirmed";
 import type { SmsSummary } from "./sms-resend";
-import {
-  decidePlanFlow,
-  type PlanFlow,
-} from "@/lib/integrations/engagement-post-report";
 import { ClosingTab, type PaymentBatchRow, type PaymentSessionRow } from "./closing-tab";
 import type { SessionAttachment } from "./session-attach-dialog";
 import { ProjectClosing } from "./project-closing";
@@ -374,6 +354,11 @@ export default async function ProjectDetailPage({
   /** 세션 → 현재 섭외 테이블 소계(최소·최대) — 승인 목록에 '현재 금액'을 나란히 (기획 2026-09-21) */
   const currentLineBySlot = new Map<string, { subtotal: number; subtotalMax: number }>();
   let planApprovers: { id: string; name: string; gradeLabel: string }[] = [];
+  /** 세션별 결재 보조 정보 (세션 보드, 기획 2026-12-26) — 반려 사유 · 결재 중 문서 · 리비전 · 변경 품의 반려 */
+  const slotRejectionNote: Record<string, string> = {};
+  const slotLastChangeRejection: Record<string, string> = {};
+  const slotApprovalId: Record<string, string> = {};
+  const slotPlanRevision: Record<string, number> = {};
   // 상급자 릴레이(27번) 상태 — 픽커의 '비워 두면' 안내를 실제 동작과 일치시킨다
   let planRelayOn = false;
   if (modules.experts) {
@@ -443,7 +428,25 @@ export default async function ProjectDetailPage({
       currentSlotCount: snapshot.slotCount,
     };
     planSlotStates = gate.required ? gate.slotStates : null;
-    if (gate.required) for (const id of gate.changedSlotIds) planChangedSlotIds.add(id);
+    if (gate.required) {
+      for (const id of gate.changedSlotIds) planChangedSlotIds.add(id);
+      // 세션 → 반려 사유 / 결재 중 문서 / 리비전 — 세션 보드 카드에 고정 표시
+      const allSlotIds = (panelSlots ?? []).map((sr) => sr.id);
+      for (const v of gate.plans) {
+        const covered = v.coveredSlotIds ?? allSlotIds;
+        for (const id of covered) {
+          if (v.state === "rejected" && v.plan.lastRejectionNote && !slotRejectionNote[id]) {
+            slotRejectionNote[id] = v.plan.lastRejectionNote;
+          }
+          if (v.state === "in_progress" && v.plan.approvalId) slotApprovalId[id] = v.plan.approvalId;
+          if (v.state === "approved" || v.state === "changed" || v.state === "in_progress") {
+            slotPlanRevision[id] = Math.max(slotPlanRevision[id] ?? 0, v.plan.revision);
+            const rej = rejectionByParent.get(v.plan.id);
+            if (rej && v.state !== "in_progress") slotLastChangeRejection[id] = rej;
+          }
+        }
+      }
+    }
     for (const l of snapshot.lines) {
       currentLineBySlot.set(l.slotId, { subtotal: l.subtotal, subtotalMax: l.subtotalMax ?? l.subtotal });
     }
@@ -1028,14 +1031,6 @@ export default async function ProjectDetailPage({
       });
     }
   }
-  // 편집 개방 여부 — 살아 있는 계획(결재 중·승인)에 담기지 않은 세션만.
-  // 수락서 송부 뒤·종료·정산 단계에 새 세션을 열어 두면 갈 곳이 없다 (리뷰 M1)
-  const slotPlanStatesForWorkbench: Record<string, SlotPlanState> = {};
-  for (const slot of slotRows) {
-    const st = slotPlanState(slot.id);
-    slotPlanStatesForWorkbench[slot.id] = st === "module_off" ? "none" : st;
-  }
-
   // 코드넘버에 붙지 않은 섭외 건 — 세션 아래 자리가 없으므로 작업대 끝에 모은다
   const linkedEngagementIds = new Set(
     slotRows.flatMap((slot) =>
@@ -1079,29 +1074,13 @@ export default async function ProjectDetailPage({
         .order("created_at", { ascending: true })
     : { data: null };
 
-  // 프로젝트 단위 진행 단계 + 품의서 미리보기 — 버튼 활성 조건의 단일 근거
-  const [engagementState, planDraft] = modules.experts
-    ? await Promise.all([
-        // 커버리지를 넘겨 재발송 버튼 건수가 서버 대상과 일치하게 (리뷰 P2-2)
-        getProjectEngagementState(project.id, {
-          coveredSlotIds: planPanel?.coveredSlotIds ?? null,
-        }),
-        buildEngagementPlanDraft(project.id),
-      ])
-    : [null, null];
-  // 사후보고 모드(38번) — 버튼 초기 라벨은 전체 계획 금액 기준. 대화상자에서
-  // 세션을 고르면 previewPlanFlow가 선택 금액으로 다시 판정한다 (리뷰 P1-1).
-  // 섭외후보 조정 탭(품의 버튼이 있는 곳, 2026-11-07)에서만 필요하므로 그때만 조회 (리뷰 P3-7)
-  const planFlow: PlanFlow =
-    modules.experts &&
-    modules.approvals &&
-    resolveProjectTab(searchParams.tab, modules.experts, modules.quotes) === "adjust"
-      ? await decidePlanFlow({
-          amount: planDraft?.amount ?? 0,
-          requesterGrade: grade,
-        })
-      : { mode: "pre_approval", reason: null };
-
+  // 프로젝트 단위 진행 단계 — 수락서 송부·종료 버튼 활성 조건의 단일 근거
+  const engagementState = modules.experts
+    ? // 커버리지를 넘겨 재발송 버튼 건수가 서버 대상과 일치하게 (리뷰 P2-2)
+      await getProjectEngagementState(project.id, {
+        coveredSlotIds: planPanel?.coveredSlotIds ?? null,
+      })
+    : null;
   // 21스텝 자동 판정 컨텍스트 — 섭외 단계·예산·종료 여부 (표시 전용)
   const autoCtx = {
     stage: engagementState?.stage ?? "assigning",
@@ -1129,21 +1108,22 @@ export default async function ProjectDetailPage({
     grade === "ceo" || myAssignmentRole === "pm" || myAssignmentRole === "pl_pm";
   const tab = resolveProjectTab(searchParams.tab, modules.experts, modules.quotes, canSeeContribTab);
 
-  // 리스트 작성 탭 (기획 승인 2026-11-07 — 2단계) — 그 탭에서만 읽는다
-  const candidateListData =
-    tab === "list" && modules.experts ? await loadCandidateListTab(project.id) : null;
-  // 발주처 검토 탭 (3단계) — 그 탭에서만 읽는다
-  const clientReviewData =
-    tab === "client" && modules.experts ? await loadClientReviewTab(project.id) : null;
-  // 섭외후보 조정 탭 (4단계) — 그 탭에서만 읽는다
-  const adjustData =
-    tab === "adjust" && modules.experts ? await loadAdjustTab(project.id) : null;
+  // 섭외후보 등록 탭 (기획 승인 2026-12-26 — 탭 통합): 구 리스트 작성·발주처 검토 기록(열람용)과
+  // 세션별 클릭 단계·단계 이력을 그 탭에서만 읽는다
+  const [adjustData, slotWorkStages, slotStageEvents] =
+    tab === "experts" && modules.experts
+      ? await Promise.all([
+          loadAdjustTab(project.id),
+          loadSlotWorkStages(project.id),
+          loadSlotStageEvents(project.id),
+        ])
+      : [null, null, []];
   // 이메일 대장 (2026-11-08) — 그 탭에서만 읽는다
   const mailLedgerData =
     tab === "mail" && modules.experts ? await loadProjectMailLedger(project.id) : null;
-  // 섭외 현황판 (2026-11-08, 17번) — 승인 목록 및 섭외 진행 탭에서만. 세션 표기는 그 탭과 같다
+  // 섭외 현황판 (2026-11-08, 17번) — 섭외 확정 탭에서 (탭 통합 2026-12-26). 세션 표기는 그 탭과 같다
   const historyBoard =
-    tab === "engage" && modules.experts
+    tab === "confirmed" && modules.experts
       ? await loadEngagementHistoryBoard(
           project.id,
           slotRows.map((s) => ({
@@ -1164,8 +1144,8 @@ export default async function ProjectDetailPage({
         )
       : null;
 
-  // 승인 목록 및 섭외 진행 탭 (37번) — 계획 리비전 목록 + 코드별 진행 현황.
-  // 그 탭에서만 쓰므로 그때만 읽는다.
+  // 섭외후보 등록 탭의 결재 이력·세션별 진행 표 (37번 → 탭 통합 2026-12-26) — 계획 리비전 목록 + 코드별 진행 현황.
+  // 섭외 확정 탭도 같은 행 데이터를 쓴다. 그 두 탭에서만 읽는다.
   let approvedPlans: ApprovedPlanRow[] = [];
   const progressRows: ProgressRow[] = [];
   /** 세션 → 그 세션이 담긴 승인 계획 (긴급 취소 뒤 재상신·긴급 진행 창구용, 기획 2026-09-21) */
@@ -1184,7 +1164,7 @@ export default async function ProjectDetailPage({
     ])
   );
   // 섭외 확정 탭(기획 2026-09-21)도 같은 행 데이터를 쓴다
-  if ((tab === "engage" || tab === "confirmed") && modules.experts) {
+  if ((tab === "experts" || tab === "confirmed") && modules.experts) {
     if (modules.approvals) {
       const { data: planRows } = await supabase
         .from("engagement_plans")
@@ -2219,70 +2199,66 @@ export default async function ProjectDetailPage({
           />
         )}
 
-        {/* 섭외 절차의 입구 — 세션(코드넘버)별로 '지금 할 일'을 펼친다 */}
+        {/* 섭외후보 등록 (기획 승인 2026-12-26 — 탭 통합): 후보 등록 → 내부결재 → 보완 → 섭외진행 → 확정을
+            세션 카드 하나에서. 구 리스트 작성·발주처 검토·섭외후보 조정·승인 목록 및 섭외 진행 탭을 흡수했다 */}
         {tab === "experts" && modules.experts && (
-          <EngagementWorkbench
+          <EngagementBoard
             tenantSlug={params.tenantSlug}
             projectId={project.id}
+            projectName={project.name}
+            projectDescription={project.description}
+            projectStage={engagementState?.stage ?? "assigning"}
             slots={slotRows}
-            slotPlanStates={planSlotStates ? slotPlanStatesForWorkbench : null}
-            canManage={canExecute}
+            slotPlanStates={planSlotStates}
+            workStages={Object.fromEntries(
+              Array.from(slotWorkStages?.bySlot.entries() ?? []).map(([id, w]) => [
+                id,
+                { workStage: w.workStage, note: w.note },
+              ])
+            )}
+            workStagesKnown={slotWorkStages?.known ?? false}
+            rejectionNoteBySlot={slotRejectionNote}
+            lastChangeRejectionBySlot={slotLastChangeRejection}
+            approvalIdBySlot={slotApprovalId}
+            planRevisionBySlot={slotPlanRevision}
+            eventsBySlot={slotStageEvents.reduce<Record<string, SessionStageEventView[]>>((acc, e) => {
+              (acc[e.slotId] ??= []).push({
+                id: e.id,
+                stage: e.stage,
+                prevStage: e.prevStage,
+                source: e.source,
+                note: e.note,
+                actorName: e.actorUserId ? (staffById.get(e.actorUserId)?.name ?? null) : null,
+                createdAt: e.createdAt,
+              });
+              return acc;
+            }, {})}
+            progressRowsBySlot={progressRows.reduce<Record<string, ProgressRow[]>>((acc, r) => {
+              if (r.slotId) (acc[r.slotId] ??= []).push(r);
+              return acc;
+            }, {})}
+            stageByPosition={stageByPosition}
+            plans={approvedPlans}
+            approverOptions={planApprovers}
+            relayOn={planRelayOn}
+            approvalsEnabled={modules.approvals}
+            expertsLite={expertsLite}
+            canExecute={canExecute}
             canInput={canInput}
             canCancel={exec.engagementCancel}
             canWithdraw={exec.engagementWithdraw}
-            expertsLite={expertsLite}
-            planGate={{
-              blocked: Boolean(planPanel && planPanel.required && !planPanel.allowed),
-              message: planPanel?.message ?? "",
-              // 살아 있는 계획이 하나라도 있으면 계획별 카드(변경 품의 창구)를
-              // 그린다 — 다중 계획(2026-09-05)
-              appendable: Boolean(planPanel && planPanel.plans.length > 0),
-            }}
-            planPanel={
-              planPanel ? (
-                <EngagementPlanPanel
-                  tenantSlug={params.tenantSlug}
-                  projectId={project.id}
-                  plan={planPanel}
-                  canSubmit={canExecute}
-                  approverOptions={planApprovers}
-                  relayOn={planRelayOn}
-                  postReportOn={planFlow.mode === "post_report"}
-                  sessionSummary={slotRows.map((s) => ({
-                    slotId: s.id,
-                    label: `${s.slotDate}${
-                      s.sessionName ? ` ${s.sessionName}` : ""
-                    }`,
-                    required: s.requiredCount,
-                    // 등록 후보 = 전문가가 실제 붙은 자리 (취소 제외)
-                    candidates: s.positions.filter(
-                      (p) =>
-                        p.status !== "canceled" &&
-                        (p.expertName || p.assignedExpertName)
-                    ).length,
-                  }))}
-                />
-              ) : null
-            }
-            stageByPosition={stageByPosition}
+            canUrgent={role === "org_admin" || role === "manager"}
+            filledTotal={engagementState?.filled ?? 0}
             unlinked={unlinkedEngagements}
-            projectState={{
-              stage: engagementState?.stage ?? "assigning",
-              assigned: engagementState?.assigned ?? 0,
-              total: engagementState?.total ?? 0,
-              open: engagementState?.open ?? 0,
-              filled: engagementState?.filled ?? 0,
-              fullyAssigned: engagementState?.fullyAssigned ?? false,
-              dispatchable: engagementState?.dispatchable ?? 0,
-            }}
-            headerActions={
+            legacy={adjustData}
+            toolbarRight={
               canExecute ? (
                 <>
                   {(unlinkedCount ?? 0) > 0 && (
                     <AttachEngagementsDialog projectId={project.id} />
                   )}
-                  {/* 코드넘버·계획 품의를 거치지 않는 예외 경로다 — 정식 절차
-                      (①~⑤)와 같은 이름이면 어느 쪽이 진짜인지 헷갈린다 (검수 B9·G) */}
+                  {/* 코드넘버·계획 품의를 거치지 않는 예외 경로다 — 정식 절차와 같은 이름이면
+                      어느 쪽이 진짜인지 헷갈린다 (검수 B9·G) */}
                   {directEngagementOn && (
                     <EngagementDialog
                       experts={connectedExperts}
@@ -2294,98 +2270,6 @@ export default async function ProjectDetailPage({
                 </>
               ) : null
             }
-          />
-        )}
-
-        {/* 리스트 작성 (기획 승인 2026-11-07 — 2단계): 후보 문서 + 자격메모 + 내부 검토 */}
-        {tab === "list" && modules.experts && candidateListData && user && (
-          <CandidateListTab
-            tenantSlug={params.tenantSlug}
-            projectId={project.id}
-            projectName={project.name}
-            data={candidateListData}
-            myUserId={user.id}
-            canRequest={
-              canViewAllProjects(grade) || myAssignmentRole !== null || role === "platform_admin" || project.created_by === user.id
-            }
-          />
-        )}
-
-        {/* 발주처 검토 (기획 승인 2026-11-07 — 3단계): 비밀번호 웹문서 링크 · 발주처 회신 */}
-        {tab === "client" && modules.experts && clientReviewData && user && (
-          <ClientReviewTab
-            tenantSlug={params.tenantSlug}
-            projectId={project.id}
-            data={clientReviewData}
-            canManage={
-              canViewAllProjects(grade) || myAssignmentRole !== null || role === "platform_admin" || project.created_by === user.id
-            }
-          />
-        )}
-
-        {/* 섭외후보 조정 (기획 승인 2026-11-07 — 4단계): 의견을 보며 후보를 고치고
-            '섭외 품의서 자동 작성 및 송신'으로 품의를 올리는 유일한 자리 */}
-        {tab === "adjust" && modules.experts && adjustData && (
-          <AdjustTab
-            tenantSlug={params.tenantSlug}
-            projectId={project.id}
-            data={adjustData}
-            slots={slotRows}
-            slotPlanStates={planSlotStates ? slotPlanStatesForWorkbench : null}
-            stageByPosition={stageByPosition}
-            projectStage={engagementState?.stage ?? "assigning"}
-            canManage={canExecute}
-            canInput={canInput}
-            canWithdraw={exec.engagementWithdraw}
-            expertsLite={expertsLite}
-            planLines={(planDraft?.lines ?? []).map((l) => ({
-              code: l.code,
-              expertName: l.expertName,
-              sessionName: l.sessionName,
-              schedule: l.schedule,
-              fee: l.fee,
-              slotId: l.slotId,
-              assigned: l.assigned,
-              selected: l.selected,
-              requiredCount: l.requiredCount,
-            }))}
-            approverOptions={planApprovers}
-            relayOn={planRelayOn}
-            flow={planFlow}
-          />
-        )}
-
-        {/* 이메일 대장 (기획 지시 2026-11-08) — 이 프로젝트에서 보낸 모든 메일의 내용·수신 상태 */}
-        {tab === "mail" && modules.experts && mailLedgerData && (
-          <MailLedgerTab projectName={project.name} data={mailLedgerData} />
-        )}
-
-        {/* 승인 목록 및 섭외 진행 (37번) — 결재가 난 뒤의 실행 자리:
-            섭외 문자 발송 · 수락서 송부/확인 · 코드별 진행 현황 */}
-        {tab === "engage" && modules.experts && (
-          <EngagementProgress
-            tenantSlug={params.tenantSlug}
-            projectId={project.id}
-            projectName={project.name}
-            projectDescription={project.description}
-            canManage={canExecute}
-            canInput={canInput}
-            canCancel={exec.engagementCancel}
-            canUrgent={role === "org_admin" || role === "manager"}
-            expertsLite={expertsLite}
-            approvalsEnabled={modules.approvals}
-            projectState={{
-              stage: engagementState?.stage ?? "assigning",
-              dispatchable: engagementState?.dispatchable ?? 0,
-              filled: engagementState?.filled ?? 0,
-              requested: engagementState?.requested ?? 0,
-            }}
-            planGate={{
-              blocked: Boolean(planPanel && planPanel.required && !planPanel.allowed),
-              message: planPanel?.message ?? "",
-            }}
-            plans={approvedPlans}
-            rows={progressRows}
             attachmentPanel={
               <AttachmentPanel
                 projectId={project.id}
@@ -2429,9 +2313,9 @@ export default async function ProjectDetailPage({
           />
         )}
 
-        {/* 섭외 현황판 (기획 지시 2026-11-08, 17번) — 순위별로 누가 안 되어서 누가 섭외되었나 */}
-        {tab === "engage" && modules.experts && historyBoard && (
-          <EngagementHistoryBoardView board={historyBoard} />
+        {/* 이메일 대장 (기획 지시 2026-11-08) — 이 프로젝트에서 보낸 모든 메일의 내용·수신 상태 */}
+        {tab === "mail" && modules.experts && mailLedgerData && (
+          <MailLedgerTab projectName={project.name} data={mailLedgerData} />
         )}
 
         {/* 섭외 확정 (기획 지시 2026-09-21) — 계약 성립 명단 · 목표 달성 · 긴급 취소 · 세션별/전문가별 종료 */}
@@ -2464,6 +2348,11 @@ export default async function ProjectDetailPage({
                 completedAt: s.completedAt,
               }))}
           />
+        )}
+
+        {/* 섭외 현황판 (기획 지시 2026-11-08, 17번) — 순위별로 누가 안 되어서 누가 섭외되었나 */}
+        {tab === "confirmed" && modules.experts && historyBoard && (
+          <EngagementHistoryBoardView board={historyBoard} />
         )}
 
         {/* operations를 나중에 켠 회사의 기존 프로젝트 — 스텝을 잇는 경로(§1-2-8) */}
