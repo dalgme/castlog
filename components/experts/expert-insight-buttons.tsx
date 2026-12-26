@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { FileText, History, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 
@@ -55,6 +55,7 @@ export function ExpertInsightButtons({
   const [pending, startTransition] = useTransition();
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
+  const [noResumeOpen, setNoResumeOpen] = useState(false);
 
   const btn = cn(
     "inline-flex items-center gap-1 rounded-md border bg-background font-medium hover:bg-secondary disabled:opacity-50",
@@ -71,7 +72,8 @@ export function ExpertInsightButtons({
         return;
       }
       if (!r.documentId) {
-        toast({ description: `${expertName} 전문가는 등록된 이력서가 없습니다.` });
+        // 토스트는 놓치기 쉽다 — 대화상자로 분명히 알린다 (렛츠 보고 2026-12-26)
+        setNoResumeOpen(true);
         return;
       }
       window.open(`/${tenantSlug}/experts/documents/${r.documentId}/preview`, "_blank", "noopener");
@@ -89,6 +91,25 @@ export function ExpertInsightButtons({
       <button type="button" className={btn} onClick={(e) => { e.stopPropagation(); setMemoOpen(true); }} title="여러 프로젝트에서 이 전문가에게 남긴 자격메모를 모아 봅니다">
         <History className={cn(icon, "text-amber-700")} aria-hidden /> 자격메모
       </button>
+      {noResumeOpen && (
+        <Dialog open onOpenChange={(v) => { if (!v) setNoResumeOpen(false); }}>
+          <DialogContent className="sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <DialogHeader>
+              <DialogTitle>이력서가 아직 등록되지 않았습니다</DialogTitle>
+              <DialogDescription>
+                {expertName} 전문가의 활성 이력서가 없습니다. 전문가가 전문가 포털에서 올리거나, 보유한 파일이 있으면
+                전문가 &gt; 서류 화면의 ‘이력서 대리 등록’으로 올릴 수 있습니다.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2">
+              <Button type="button" size="sm" variant="outline" asChild>
+                <a href={`/${tenantSlug}/experts/${expertId}/documents`} target="_blank" rel="noopener">서류 화면 열기</a>
+              </Button>
+              <Button type="button" size="sm" onClick={() => setNoResumeOpen(false)}>닫기</Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       {summaryOpen && <ResumeSummaryDialog expertId={expertId} expertName={expertName} onClose={() => setSummaryOpen(false)} />}
       {memoOpen && (
         <QualificationMemoDialog
@@ -110,7 +131,6 @@ function ResumeSummaryDialog({ expertId, expertName, onClose }: { expertId: stri
   const [view, setView] = useState<ResumeSummaryView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [started, setStarted] = useState(false);
 
   function load(regenerate = false) {
     setError(null);
@@ -120,10 +140,11 @@ function ResumeSummaryDialog({ expertId, expertName, onClose }: { expertId: stri
       else setView(r.view);
     });
   }
-  if (!started) {
-    setStarted(true);
+  // 첫 로드는 렌더 중이 아니라 효과에서 — 렌더 중 transition 시작은 목록이 비어 있는 채로 남는 원인이었다 (2026-12-26)
+  useEffect(() => {
     load();
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expertId]);
 
   return (
     <Dialog open onOpenChange={(v) => { if (!v && !pending) onClose(); }}>
@@ -195,22 +216,26 @@ function QualificationMemoDialog({
   const [ready, setReady] = useState(true);
   const [draft, setDraft] = useState("");
   const [pending, startTransition] = useTransition();
-  const [started, setStarted] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   function load() {
+    setLoadError(null);
     startTransition(async () => {
       const r = await listQualificationMemos(expertId);
-      if (!r.ok) toast({ variant: "destructive", description: r.error });
-      else {
+      if (!r.ok) {
+        setLoadError(r.error);
+        setRows([]);
+      } else {
         setRows(r.rows);
         setReady(r.ready);
       }
     });
   }
-  if (!started) {
-    setStarted(true);
+  // 첫 로드는 효과에서 (위 ResumeSummaryDialog와 같은 수정, 2026-12-26)
+  useEffect(() => {
     load();
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expertId]);
 
   function submit() {
     const body = draft.trim();
@@ -249,6 +274,7 @@ function QualificationMemoDialog({
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
           {rows === null && <p className="text-xs text-muted-foreground">불러오는 중…</p>}
+          {loadError && <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">{loadError}</p>}
           {rows !== null && !ready && <p className="text-sm text-muted-foreground">자격메모 저장소가 아직 열리지 않았습니다 (마이그레이션 0012 적용 전).</p>}
           {rows !== null && ready && rows.length === 0 && <p className="text-sm text-muted-foreground">아직 자격메모가 없습니다. 첫 메모를 남겨 보세요.</p>}
           {rows?.map((m) => (

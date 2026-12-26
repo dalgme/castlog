@@ -45,7 +45,6 @@ import {
   type GroupField,
   type GroupValues,
   type ItemGroup,
-  type Shade,
 } from "@/lib/checklists/groups";
 import { assignmentRoleLabel } from "@/lib/integrations/assignment-roles";
 import { ChecklistLogsDialog } from "@/components/checklists/checklist-logs-dialog";
@@ -58,7 +57,6 @@ import { TemplateSettingsDialog } from "@/components/checklists/template-setting
 import type React from "react";
 
 import {
-  acknowledgeDueChanges,
   addChecklistItem,
   createChecklistFromTemplate,
   deleteChecklistItem,
@@ -91,8 +89,6 @@ export type DueChangeView = {
   reason: string;
   changedById: string | null;
   changedByName: string | null;
-  openedById: string | null;
-  openedByName: string | null;
 };
 
 export type ProjectChecklistItemView = {
@@ -180,7 +176,6 @@ export function ProjectChecklistPanel({
   templates,
   typedSubcategories,
   canEdit,
-  myUserId,
   today,
 }: {
   tenantSlug: string;
@@ -195,21 +190,11 @@ export function ProjectChecklistPanel({
   /** 유형별 표준시트의 구분 → 세부 카테고리 목록 */
   typedSubcategories: { category: string; subcategories: string[] }[];
   canEdit: boolean;
-  myUserId: string;
   today: string;
 }) {
   const router = useRouter();
   const { toast } = useToast();
   const [pending, startTransition] = useTransition();
-
-  // 상급자 열람 표시 — 변경 사유가 상급자에게 '오픈'된 시점을 기록한다 (기획 07)
-  useEffect(() => {
-    void acknowledgeDueChanges(projectId).then((r) => {
-      // 실제로 '오픈' 처리된 사유가 있을 때만 다시 그린다 (리뷰 M4)
-      if (r.ok && r.opened > 0) router.refresh();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
 
   function run(fn: () => Promise<{ ok: boolean; error?: string }>, ok?: string) {
     startTransition(async () => {
@@ -427,7 +412,6 @@ export function ProjectChecklistPanel({
           team={team}
           defaultYear={defaultYear}
           canEdit={canEdit}
-          myUserId={myUserId}
           today={today}
           pending={pending}
           run={run}
@@ -684,7 +668,6 @@ function ChecklistCard({
   team,
   defaultYear,
   canEdit,
-  myUserId,
   today,
   pending,
   run,
@@ -694,7 +677,6 @@ function ChecklistCard({
   team: TeamMember[];
   defaultYear: number;
   canEdit: boolean;
-  myUserId: string;
   today: string;
   pending: boolean;
   run: (fn: () => Promise<{ ok: boolean; error?: string }>, ok?: string) => void;
@@ -714,6 +696,35 @@ function ChecklistCard({
   const [openMemo, setOpenMemo] = useState<Record<string, boolean>>({});
   const [openClassify, setOpenClassify] = useState<Record<string, boolean>>({});
   const [dueDialog, setDueDialog] = useState<{ item: ProjectChecklistItemView; next: string | null } | null>(null);
+  // 열 너비 (기획 지시 2026-12-26): 머리행 칸 경계를 끌어 조정. 처음 끄는 순간 모든 열의 현재 너비를 재어
+  // 고정 배치(table-fixed)로 바꾼다 — 그래야 한 열만 늘어나고 나머지는 그대로 있다. 저장하지 않는다(화면 안에서만).
+  const [colWidths, setColWidths] = useState<Record<string, number> | null>(null);
+  const headEls = useRef<Record<string, HTMLTableCellElement | null>>({});
+  const headRef = (key: string) => (el: HTMLTableCellElement | null) => {
+    headEls.current[key] = el;
+  };
+  function startResize(e: React.MouseEvent, key: string) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const snapshot: Record<string, number> = { ...(colWidths ?? {}) };
+    for (const [k, el] of Object.entries(headEls.current)) {
+      if (el && snapshot[k] === undefined) snapshot[k] = el.offsetWidth;
+    }
+    const startW = snapshot[key] ?? 100;
+    const onMove = (ev: MouseEvent) => {
+      setColWidths({ ...snapshot, [key]: Math.max(40, startW + ev.clientX - startX) });
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
   const serverIds = checklist.items.map((i) => i.id);
   const serverKey = serverIds.join(",");
   // 서버 목록이 바뀌면(추가·삭제·불러오기) 드래그 중 잡아 둔 순서를 버린다 (리뷰 M1)
@@ -875,24 +886,51 @@ function ChecklistCard({
       <CardContent>
         {groupFields.length > 0 && (
           <p className="mb-2 text-[11px] text-muted-foreground">
-            {groupFields.map((f) => groupLabels[f]).join(" › ")} 묶음별로 음영이 다릅니다. 묶음 머리행에서 이름을
-            고치면 묶음 전체에 적용되고, 머리행 손잡이를 끌면 묶음이 통째로 움직입니다. 항목을 다른 묶음에
-            놓으면 그 분류로 들어갑니다. 항목 하나만 다른 분류로 두려면 행 끝의 분류(태그) 단추를 누르세요.
+            {groupFields.map((f) => groupLabels[f]).join(" › ")} 묶음은 머리행 색으로 구분됩니다(항목 행은 흰색). 묶음
+            머리행에서 이름을 고치면 묶음 전체에 적용되고, 머리행 손잡이를 끌면 묶음이 통째로 움직입니다. 항목을
+            다른 묶음에 놓으면 그 분류로 들어갑니다. 항목 하나만 다른 분류로 두려면 행 끝의 분류(태그) 단추를
+            누르세요. 머리행 칸의 오른쪽 경계를 끌면 열 너비를 조정할 수 있습니다.
           </p>
         )}
+        {colWidths && (
+          <div className="mb-1 flex justify-end">
+            <button type="button" className="text-[11px] text-muted-foreground underline-offset-2 hover:underline" onClick={() => setColWidths(null)}>
+              열 너비 초기화
+            </button>
+          </div>
+        )}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1180px] text-xs">
-            {/* 머리행은 열마다 칸을 그려 각 열의 너비가 보이게 (기획 지시 2026-09-21) */}
+          <table
+            className={cn("min-w-[1180px] text-xs", colWidths ? "table-fixed" : "w-full")}
+            style={colWidths ? { width: Object.values(colWidths).reduce((a, b) => a + b, 0) } : undefined}
+          >
+            {colWidths && (
+              <colgroup>
+                {["_handle", "_no", ...columns.map((c) => c.key), "_actions"].map((k) => (
+                  <col key={k} style={{ width: colWidths[k] }} />
+                ))}
+              </colgroup>
+            )}
+            {/* 머리행은 열마다 칸을 그려 각 열의 너비가 보이게 (기획 지시 2026-09-21).
+                칸 오른쪽 경계를 끌어 너비를 조정한다 (기획 지시 2026-12-26) — 이 화면에서만 유지된다 */}
             <thead className="text-left text-muted-foreground">
               <tr className="bg-secondary/60">
-                <th className="w-6 border-y border-r border-border/70" />
-                <th className="w-8 border-y border-r border-border/70 px-1 py-1.5 font-medium">No</th>
+                <th ref={headRef("_handle")} className={cn("border-y border-r border-border/70", !colWidths && "w-6")} />
+                <th ref={headRef("_no")} className={cn("relative border-y border-r border-border/70 px-1 py-1.5 font-medium", !colWidths && "w-8")}>
+                  No
+                  <ColumnResizer onStart={(e) => startResize(e, "_no")} />
+                </th>
                 {columns.map((c) => (
-                  <th key={c.key} className={cn("border-y border-r border-border/70 px-2 py-1.5 font-medium", c.width)}>
+                  <th
+                    key={c.key}
+                    ref={headRef(c.key)}
+                    className={cn("relative border-y border-r border-border/70 px-2 py-1.5 font-medium", !colWidths && c.width)}
+                  >
                     {c.label}
+                    <ColumnResizer onStart={(e) => startResize(e, c.key)} />
                   </th>
                 ))}
-                <th className="w-32 border-y border-border/70" />
+                <th ref={headRef("_actions")} className={cn("border-y border-border/70", !colWidths && "w-32")} />
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -959,11 +997,9 @@ function ChecklistCard({
                           tone={tone}
                           auto={auto}
                           hasDday={Boolean(checklist.dday)}
-                          shade={g.shade}
                           assigneeOptions={assigneeOptions}
                           defaultYear={yearForInput}
                           canEdit={canEdit}
-                          myUserId={myUserId}
                           pending={pending}
                           dragging={
                             (drag?.kind === "item" && drag.id === id) ||
@@ -1078,8 +1114,8 @@ function GroupBlock({
 }
 
 function ItemRows({
-  idx, item, columns, groupFields, groupLabels, tone, auto, hasDday, shade, assigneeOptions, defaultYear, canEdit,
-  myUserId, pending, dragging, memoOpen, classifyOpen, onToggleMemo, onToggleClassify, onDragStart, onDragEnd,
+  idx, item, columns, groupFields, groupLabels, tone, auto, hasDday, assigneeOptions, defaultYear, canEdit,
+  pending, dragging, memoOpen, classifyOpen, onToggleMemo, onToggleClassify, onDragStart, onDragEnd,
   onDrop, onPatch, onPlannedDue, onAddAfter, onDuplicate, onDelete, onReason,
 }: {
   idx: number;
@@ -1090,11 +1126,9 @@ function ItemRows({
   tone: ReturnType<typeof dueTone>;
   auto: string | null;
   hasDday: boolean;
-  shade: Shade;
   assigneeOptions: AssigneeOptions;
   defaultYear: number;
   canEdit: boolean;
-  myUserId: string;
   pending: boolean;
   dragging: boolean;
   memoOpen: boolean;
@@ -1120,8 +1154,9 @@ function ItemRows({
           e.preventDefault();
           onDrop();
         }}
-        // 완료 처리된 행은 분류 음영 대신 중간 회색으로 전체를 칠한다 (기획 지시 2026-09-21)
-        className={cn("align-top", tone === "done" ? DONE_ROW_CLASS : shade.row, dragging && "opacity-50")}
+        // 항목 행은 흰색으로 통일 — 묶음 색은 머리행에만 (기획 지시 2026-12-26).
+        // 완료 처리된 행은 중간 회색으로 전체를 칠한다 (기획 지시 2026-09-21)
+        className={cn("align-top", tone === "done" ? DONE_ROW_CLASS : "bg-white", dragging && "opacity-50")}
       >
         {/* 드래그 손잡이만 draggable — 행 전체면 칸 안 글자 선택이 안 된다 (리뷰 H4) */}
         <td
@@ -1223,28 +1258,24 @@ function ItemRows({
                   disabled={!canEdit}
                   onSave={(v) => onPatch("note", v)}
                 />
+                {/* 마감일 변경 사유 — 참고사항란에 그대로 보인다. 팀원 누구나 고칠 수 있다 (개정 2026-12-26) */}
                 {item.dueChanges.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 border-l-2 border-amber-300 pl-1.5 text-[11px]">
-                    {item.dueChanges.map((ch) => {
-                      const editable =
-                        canEdit && (ch.openedById ? ch.openedById === myUserId : ch.changedById === myUserId);
-                      return (
-                        <li key={ch.id} className="text-muted-foreground">
-                          <span className="font-medium text-foreground">
-                            [마감 변경 {ch.changedOn}] {ch.prevDue ?? "-"} → {ch.newDue ?? "-"}
-                          </span>{" "}
-                          · {ch.changedByName ?? "?"}
-                          {ch.openedByName && <span className="text-amber-700"> · {ch.openedByName} 확인</span>}
-                          <EditableText
-                            value={ch.reason}
-                            multiline
-                            disabled={!editable}
-                            onSave={(v) => { if (v) onReason(ch.id, v); }}
-                            className="text-foreground"
-                          />
-                        </li>
-                      );
-                    })}
+                  <ul className="mt-1 space-y-1 border-l-2 border-amber-300 pl-1.5">
+                    {item.dueChanges.map((ch) => (
+                      <li key={ch.id}>
+                        <EditableText
+                          value={ch.reason}
+                          multiline
+                          disabled={!canEdit}
+                          onSave={(v) => { if (v) onReason(ch.id, v); }}
+                          className="text-foreground"
+                        />
+                        <p className="text-[10px] text-muted-foreground">
+                          마감 변경 {ch.prevDue ?? "-"} → {ch.newDue ?? "-"} · {ch.changedOn}
+                          {ch.changedByName ? ` · ${ch.changedByName}` : ""}
+                        </p>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </td>
@@ -1416,8 +1447,8 @@ function DueChangeDialog({
         <DialogHeader>
           <DialogTitle>마감일 계획 변경 — 사유 기록</DialogTitle>
           <DialogDescription>
-            정한 다음날부터의 마감일 변경은 변경 일자와 사유를 남겨야 합니다 (규칙).
-            사유는 참고사항 아래 변경 이력으로 표시되고, 상급자가 확인한 뒤에는 그 상급자만 고칠 수 있습니다.
+            정한 다음날부터의 마감일 변경은 변경 일자와 사유를 남깁니다 (규칙). 별도 확인 절차 없이 바로
+            바뀌며, 사유는 그 항목의 참고사항란에 그대로 표시됩니다.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2 text-sm">
@@ -1441,5 +1472,20 @@ function DueChangeDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+
+/** 머리행 칸 오른쪽 경계의 너비 조절 손잡이 (기획 지시 2026-12-26) */
+function ColumnResizer({ onStart }: { onStart: (e: React.MouseEvent) => void }) {
+  return (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      title="끌어서 열 너비 조정"
+      onMouseDown={onStart}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute -right-0.5 top-0 z-10 h-full w-1.5 cursor-col-resize select-none hover:bg-brand/50 active:bg-brand"
+    />
   );
 }

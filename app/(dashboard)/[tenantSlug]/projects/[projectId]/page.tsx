@@ -2021,7 +2021,6 @@ export default async function ProjectDetailPage({
               executor_org: project.executor_org,
               dday_date: project.dday_date,
             }}
-            viewerUserId={user?.id ?? ""}
             viewerName={viewerName}
             canEdit={
               canViewAllProjects(grade) ||

@@ -39,7 +39,27 @@ export default async function TenantDocumentPreviewPage({
     .eq("id", params.documentId)
     .maybeSingle();
   if (!doc || doc.status === "destroyed") {
-    redirect(`/${params.tenantSlug}/experts`);
+    // 조용히 목록으로 튕기면 '왜 안 열리는지' 알 수 없다 — 사유를 보여 준다 (렛츠 보고 2026-12-26)
+    return (
+      <div>
+        <PageHeader title="서류 미리보기" />
+        <main className="p-5">
+          <EmptyState
+            title={doc ? "파기된 서류입니다" : "서류를 찾을 수 없습니다"}
+            description={
+              doc
+                ? "보존기간이 지나 파기된 서류라 더 이상 열람할 수 없습니다."
+                : "삭제되었거나 열람 범위 밖의 서류입니다. 이력서가 아직 등록되지 않았다면 전문가 포털에서 올리거나 ‘이력서 대리 등록’으로 올릴 수 있습니다."
+            }
+            action={
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/${params.tenantSlug}/experts`}>전문가 목록으로</Link>
+              </Button>
+            }
+          />
+        </main>
+      </div>
+    );
   }
 
   const backHref = `/${params.tenantSlug}/experts/${doc.expert_id}/documents`;

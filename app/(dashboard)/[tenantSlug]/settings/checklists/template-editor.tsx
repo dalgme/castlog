@@ -268,7 +268,7 @@ function TemplateCard({
       <CardContent>
         {groupFields.length > 0 && (
           <p className="mb-2 text-[11px] text-muted-foreground">
-            {groupFields.map((f) => groupLabels[f]).join(" › ")} 묶음별로 음영이 다릅니다. 묶음 머리행에서
+            {groupFields.map((f) => groupLabels[f]).join(" › ")} 묶음은 머리행 색으로 구분됩니다. 묶음 머리행에서
             이름을 고치면 묶음 전체에 적용되고, 머리행 손잡이를 끌면 묶음이 통째로 움직입니다. 항목을 다른 묶음에
             놓으면 그 분류로 들어갑니다. 항목 하나만 다른 분류로 두려면 행 끝의 분류(태그) 단추를 누르세요.
           </p>
@@ -337,8 +337,8 @@ function TemplateCard({
                             dropOnItem(id);
                           }}
                           className={cn(
-                            "align-top",
-                            g.shade.row,
+                            // 항목 행은 흰색으로 통일 — 묶음 색은 머리행에만 (기획 지시 2026-12-26)
+                            "align-top bg-white",
                             ((drag?.kind === "item" && drag.id === id) ||
                               (drag?.kind === "group" && drag.ids.includes(id))) && "opacity-50"
                           )}
