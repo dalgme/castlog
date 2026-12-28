@@ -13,6 +13,13 @@ import { restoreLeadingZero } from "@/lib/experts/import";
  *
  * 이미 존재하는 전문가(같은 휴대폰)는 데이터를 덮어쓰지 않는다 — 전역
  * 테이블은 전문가 소유(§4)이므로, 비어 있는 항목만 채우고 관계만 추가한다.
+ *
+ * 개정 2026-12-28 (렛츠 전문가 풀 이관): 이미 자사와 관계가 있는 전문가도
+ * 건너뛰지 않고 **빈 항목만 보완**한다 — 1차로 신원 정보만 올린 뒤 2차로
+ * 이력(상세)·내부 메모를 같은 템플릿으로 덧붙일 수 있어야 한다. 새 선택 열:
+ * 이력(상세) → experts.bio에 간략 이력 뒤에 이어 붙임 / 내부 메모 →
+ * expert_tenant_profiles.memo(테넌트 격리, 전문가 비노출) / 보조 연락처 →
+ * experts.secondary_phone. 종전 13열 템플릿도 그대로 받는다.
  */
 
 export const DIRECT_IMPORT_HEADERS = [
@@ -22,6 +29,7 @@ export const DIRECT_IMPORT_HEADERS = [
   "출생연도",
   "이메일",
   "핸드폰번호",
+  "보조 연락처",
   "은행명",
   "계좌번호",
   "예금주",
@@ -29,10 +37,16 @@ export const DIRECT_IMPORT_HEADERS = [
   "최종학위 및 자격증",
   "강의(멘토링) 가능분야",
   "간략 이력",
+  "이력(상세)",
+  "내부 메모",
 ] as const;
 
-export const DIRECT_IMPORT_MAX_ROWS = 500;
-export const DIRECT_IMPORT_MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const DIRECT_IMPORT_MAX_ROWS = 800;
+export const DIRECT_IMPORT_MAX_FILE_BYTES = 4 * 1024 * 1024;
+/** 간략 이력 + 이력(상세)를 합쳐 experts.bio에 저장할 때의 상한 */
+export const DIRECT_IMPORT_BIO_MAX = 8000;
+/** 내부 메모 상한 — 전문가 관리 탭 메모 입력(manage-actions)과 같은 값 */
+export const DIRECT_IMPORT_MEMO_MAX = 2000;
 
 export const directImportRowSchema = z.object({
   name: z.string().trim().min(1, "이름이 없습니다").max(50, "이름은 50자 이내"),
@@ -51,6 +65,8 @@ export const directImportRowSchema = z.object({
     .max(200)
     .refine((v) => v === "" || /.+@.+\..+/.test(v), "이메일 형식이 아닙니다"),
   phone: z.string().trim().min(1, "핸드폰번호가 없습니다"),
+  /** 보조 연락처 — 유선·사무실 번호도 받으므로 형식은 느슨하게 (선택) */
+  secondaryPhone: z.string().trim().max(30, "보조 연락처는 30자 이내").optional().default(""),
   bankName: z.string().trim().max(50),
   accountNumber: z
     .string()
@@ -62,9 +78,21 @@ export const directImportRowSchema = z.object({
     ),
   accountHolder: z.string().trim().max(50),
   residence: z.string().trim().max(100),
-  degreeCertifications: z.string().trim().max(500),
-  expertiseFieldsText: z.string().trim().max(500),
-  bio: z.string().trim().max(2000),
+  degreeCertifications: z.string().trim().max(1000),
+  expertiseFieldsText: z.string().trim().max(1000),
+  bio: z.string().trim().max(2000, "간략 이력은 2000자 이내"),
+  detailedBio: z
+    .string()
+    .trim()
+    .max(DIRECT_IMPORT_BIO_MAX, `이력(상세)는 ${DIRECT_IMPORT_BIO_MAX}자 이내`)
+    .optional()
+    .default(""),
+  memo: z
+    .string()
+    .trim()
+    .max(DIRECT_IMPORT_MEMO_MAX, `내부 메모는 ${DIRECT_IMPORT_MEMO_MAX}자 이내`)
+    .optional()
+    .default(""),
 });
 
 export type DirectImportRowInput = z.infer<typeof directImportRowSchema>;
@@ -72,17 +100,32 @@ export type DirectImportRowInput = z.infer<typeof directImportRowSchema>;
 export type DirectImportRowStatus =
   | "create" // 신규 전문가 생성 + 자사 관계
   | "link" // 이미 있는 전문가 — 정보 보완(빈 항목만) + 자사 관계 추가
-  | "already" // 이미 자사와 관계가 있음 — 건너뜀
+  | "already" // 이미 자사와 관계가 있음 — 빈 항목만 보완(이력·메모 덧붙이기)
   | "dup_file" // 파일 안 중복
   | "error";
 
 export const DIRECT_IMPORT_STATUS_LABELS: Record<DirectImportRowStatus, string> = {
   create: "신규 가입·등록",
   link: "기존 전문가 — 관계 추가",
-  already: "이미 등록됨 — 건너뜀",
+  already: "이미 등록됨 — 빈 항목만 보완",
   dup_file: "파일 안 중복",
   error: "오류",
 };
+
+/** 등록·보완 대상 판정 (서버와 클라이언트가 같은 기준을 쓴다) */
+export function isActionableDirectImportStatus(status: DirectImportRowStatus): boolean {
+  return status === "create" || status === "link" || status === "already";
+}
+
+/**
+ * 간략 이력 + 이력(상세)를 experts.bio 한 칸에 합친다. 상세가 있으면 빈 줄로
+ * 구분해 이어 붙이고 상한에서 자른다 (DB 컬럼은 text라 앱 상한만 적용).
+ */
+export function composeDirectImportBio(brief: string, detailed: string): string {
+  const parts = [brief.trim(), detailed.trim()].filter((v) => v.length > 0);
+  const joined = parts.join("\n\n");
+  return joined.length > DIRECT_IMPORT_BIO_MAX ? joined.slice(0, DIRECT_IMPORT_BIO_MAX) : joined;
+}
 
 export type DirectImportPreviewRow = {
   index: number;
@@ -138,6 +181,7 @@ export function classifyDirectImportRows(
       birthYear: (raw.birthYear ?? "").trim().replace(/\.0+$/, ""),
       email: (raw.email ?? "").trim(),
       phone: restoreLeadingZero((raw.phone ?? "").trim()),
+      secondaryPhone: restoreLeadingZero((raw.secondaryPhone ?? "").trim()),
       bankName: (raw.bankName ?? "").trim(),
       accountNumber: restoreLeadingZero((raw.accountNumber ?? "").trim()),
       accountHolder: (raw.accountHolder ?? "").trim(),
@@ -145,6 +189,8 @@ export function classifyDirectImportRows(
       degreeCertifications: (raw.degreeCertifications ?? "").trim(),
       expertiseFieldsText: (raw.expertiseFieldsText ?? "").trim(),
       bio: (raw.bio ?? "").trim(),
+      detailedBio: (raw.detailedBio ?? "").trim(),
+      memo: (raw.memo ?? "").trim(),
     };
     const expertiseFields = splitExpertiseFields(input.expertiseFieldsText);
 
@@ -193,7 +239,8 @@ export function classifyDirectImportRows(
         input,
         phoneE164,
         status: "already" as const,
-        message: "이미 우리 회사와 관계가 있는 전문가입니다",
+        message:
+          "이미 우리 회사와 관계가 있는 전문가입니다 — 비어 있는 항목(이력·메모 등)만 이 행으로 보완합니다",
         expertiseFields,
         similarMatch: null,
       };
@@ -205,7 +252,7 @@ export function classifyDirectImportRows(
         input,
         phoneE164,
         status: "link" as const,
-        message: "캐스트로그에 이미 있는 전문가 — 정보는 덮어쓰지 않고 관계만 추가합니다",
+        message: "캐스트로그에 이미 있는 전문가 — 비어 있는 항목만 채우고 관계를 추가합니다",
         expertiseFields,
         similarMatch: null,
       };
