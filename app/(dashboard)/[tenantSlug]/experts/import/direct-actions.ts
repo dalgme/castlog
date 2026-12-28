@@ -14,11 +14,14 @@ import { isPracticeMode } from "@/lib/practice/server";
 import { encryptSecret, hasSecretsKey } from "@/lib/crypto/secrets";
 import { describeDbError } from "@/lib/supabase/db-errors";
 import { isMissingColumnError } from "@/lib/supabase/errors";
+import { normalizeKrMobileE164 } from "@/lib/auth/phone";
 import {
   classifyDirectImportRows,
+  composeDirectImportBio,
   DIRECT_IMPORT_HEADERS,
   DIRECT_IMPORT_MAX_FILE_BYTES,
   DIRECT_IMPORT_MAX_ROWS,
+  isActionableDirectImportStatus,
   type DirectImportPreviewRow,
   type DirectImportRowInput,
 } from "@/lib/experts/direct-import";
@@ -29,7 +32,9 @@ import {
  * 등록 요청 링크 발급(actions.ts)과 달리 experts 레코드를 직접 만든다.
  * 전역 테이블 쓰기이므로 admin 클라이언트를 쓰되, 게이트는 동일하게
  * JWT(tenant_id·role) + 모듈 서버 강제. 이미 있는 전문가는 데이터를
- * 덮어쓰지 않고 자사 관계만 추가한다 (전문가 소유 원칙 §4).
+ * 덮어쓰지 않는다 — **비어 있는 항목만 채우고** 자사 관계를 추가한다
+ * (전문가 소유 원칙 §4). 이미 자사와 관계가 있는 전문가도 같은 규칙으로
+ * 보완한다 (개정 2026-12-28 — 이력·메모 2차 업로드 경로).
  */
 
 export type ParseDirectImportResult =
@@ -37,7 +42,14 @@ export type ParseDirectImportResult =
   | { ok: false; error: string };
 
 export type CommitDirectImportResult =
-  | { ok: true; created: number; linked: number; skipped: number }
+  | {
+      ok: true;
+      created: number;
+      linked: number;
+      /** 이미 자사 관계가 있던 전문가 — 빈 항목 보완 처리 건수 */
+      updated: number;
+      skipped: number;
+    }
   | { ok: false; error: string };
 
 type Gate =
@@ -124,6 +136,7 @@ const HEADER_TO_KEY: Record<string, keyof DirectImportRowInput | "expertiseField
   출생연도: "birthYear",
   이메일: "email",
   핸드폰번호: "phone",
+  "보조 연락처": "secondaryPhone",
   은행명: "bankName",
   계좌번호: "accountNumber",
   예금주: "accountHolder",
@@ -131,7 +144,121 @@ const HEADER_TO_KEY: Record<string, keyof DirectImportRowInput | "expertiseField
   "최종학위 및 자격증": "degreeCertifications",
   "강의(멘토링) 가능분야": "expertiseFieldsText",
   "간략 이력": "bio",
+  "이력(상세)": "detailedBio",
+  "내부 메모": "memo",
 };
+
+/**
+ * 보조 연락처 저장값 — 휴대폰이면 E.164로 통일(검색·표시 일관), 유선이면
+ * 입력 그대로(숫자·하이픈만 남김).
+ */
+function normalizeSecondaryPhone(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const mobile = normalizeKrMobileE164(trimmed);
+  if (mobile) return mobile;
+  const cleaned = trimmed.replace(/[^\d+\-]/g, "");
+  return cleaned.length >= 7 ? cleaned : null;
+}
+
+/** 빈 값 판정 — null·공백 문자열 모두 비어 있는 것으로 본다 */
+function isBlank(value: string | number | null | undefined): boolean {
+  return value === null || value === undefined || String(value).trim() === "";
+}
+
+type ExistingExpertRow = {
+  id: string;
+  is_active: boolean | null;
+  organization: string | null;
+  job_title: string | null;
+  email: string | null;
+  region: string | null;
+  degree_certifications: string | null;
+  bio: string | null;
+  birth_year: number | null;
+  secondary_phone: string | null;
+};
+
+/** 빈 항목 보완용 부분 갱신 — 채울 열만 담는다 */
+type ExpertFillPatch = {
+  organization?: string;
+  job_title?: string;
+  email?: string;
+  region?: string;
+  degree_certifications?: string;
+  bio?: string;
+  birth_year?: number;
+  secondary_phone?: string;
+};
+
+/**
+ * 기존 전문가의 **비어 있는 항목만** 업로드 값으로 채운다 (§4 — 전문가 소유
+ * 데이터는 덮어쓰지 않는다). 채울 것이 없으면 아무 쿼리도 보내지 않는다.
+ */
+async function fillEmptyExpertFields(
+  admin: ReturnType<typeof createAdminClient>,
+  existing: ExistingExpertRow,
+  row: DirectImportPreviewRow
+): Promise<string | null> {
+  const patch: ExpertFillPatch = {};
+  if (isBlank(existing.organization) && row.input.organization) patch.organization = row.input.organization;
+  if (isBlank(existing.job_title) && row.input.jobTitle) patch.job_title = row.input.jobTitle;
+  if (isBlank(existing.email) && row.input.email) patch.email = row.input.email;
+  if (isBlank(existing.region) && row.input.residence) patch.region = row.input.residence;
+  if (isBlank(existing.degree_certifications) && row.input.degreeCertifications) {
+    patch.degree_certifications = row.input.degreeCertifications;
+  }
+  const bio = composeDirectImportBio(row.input.bio, row.input.detailedBio);
+  if (isBlank(existing.bio) && bio) patch.bio = bio;
+  if (isBlank(existing.birth_year) && row.input.birthYear) {
+    patch.birth_year = parseInt(row.input.birthYear, 10);
+  }
+  const secondary = normalizeSecondaryPhone(row.input.secondaryPhone);
+  if (isBlank(existing.secondary_phone) && secondary) patch.secondary_phone = secondary;
+
+  if (Object.keys(patch).length === 0) return null;
+
+  let res = await admin.from("experts").update(patch).eq("id", existing.id);
+  if (res.error && isMissingColumnError(res.error)) {
+    // 부재 폴백 (§14-10) — 출생연도·보조 연락처 컬럼 미적용 환경
+    delete patch.birth_year;
+    delete patch.secondary_phone;
+    if (Object.keys(patch).length === 0) return null;
+    res = await admin.from("experts").update(patch).eq("id", existing.id);
+  }
+  return res.error ? res.error.message : null;
+}
+
+/**
+ * 테넌트별 내부 메모 — 비어 있을 때만 채운다 (담당자가 적어 둔 메모를
+ * 업로드가 지우면 안 된다). 테넌트 격리 테이블이라 전문가에게는 보이지 않는다.
+ */
+async function fillTenantMemo(
+  admin: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  userId: string,
+  expertId: string,
+  memo: string
+): Promise<void> {
+  if (!memo) return;
+  const { data: profile } = await admin
+    .from("expert_tenant_profiles")
+    .select("id, memo")
+    .eq("tenant_id", tenantId)
+    .eq("expert_id", expertId)
+    .maybeSingle();
+  if (profile && !isBlank(profile.memo)) return;
+  await admin.from("expert_tenant_profiles").upsert(
+    {
+      tenant_id: tenantId,
+      expert_id: expertId,
+      memo,
+      ...(profile ? {} : { rating: null }),
+      updated_by: userId,
+    },
+    { onConflict: "tenant_id,expert_id" }
+  );
+}
 
 /** 1단계: 파일 파싱 + 검증 미리보기 */
 export async function parseDirectImport(
@@ -145,7 +272,10 @@ export async function parseDirectImport(
     return { ok: false, error: "엑셀 파일을 선택하세요." };
   }
   if (file.size > DIRECT_IMPORT_MAX_FILE_BYTES) {
-    return { ok: false, error: "파일이 너무 큽니다 (최대 2MB)." };
+    return {
+      ok: false,
+      error: `파일이 너무 큽니다 (최대 ${Math.round(DIRECT_IMPORT_MAX_FILE_BYTES / 1024 / 1024)}MB). 이력(상세)가 길면 파일을 둘로 나눠 올리세요.`,
+    };
   }
   if (!/\.(xlsx|xls)$/i.test(file.name)) {
     return { ok: false, error: "엑셀 파일(.xlsx)만 업로드할 수 있습니다." };
@@ -219,11 +349,9 @@ export async function commitDirectImport(
   // 이름·이메일 대조(similar)는 확정 판정에 쓰지 않는다 — 재확인은 미리보기
   // 단계의 UX이고, 같은 이름의 실제 다른 사람 등록을 서버가 막으면 안 된다.
 
-  const actionable = judged.filter(
-    (r) => r.status === "create" || r.status === "link"
-  );
+  const actionable = judged.filter((r) => isActionableDirectImportStatus(r.status));
   if (actionable.length === 0) {
-    return { ok: false, error: "등록 가능한 행이 없습니다 (전부 중복이거나 오류)." };
+    return { ok: false, error: "등록 가능한 행이 없습니다 (전부 파일 안 중복이거나 오류)." };
   }
 
   // 계좌번호가 하나라도 있으면 암호화 키가 필수 — 평문 저장은 하지 않는다
@@ -265,6 +393,7 @@ export async function commitDirectImport(
 
   let created = 0;
   let linked = 0;
+  let updated = 0;
   const nowIso = new Date().toISOString();
 
   for (const row of actionable) {
@@ -282,12 +411,16 @@ export async function commitDirectImport(
         email: row.input.email || null,
         region: row.input.residence || null,
         degree_certifications: row.input.degreeCertifications || null,
-        bio: row.input.bio || null,
+        bio: composeDirectImportBio(row.input.bio, row.input.detailedBio) || null,
       };
-      // 출생연도(0016) — 컬럼 미적용 DB(PGRST204)에서는 빼고 생성한다 (§14-10)
+      // 출생연도(0016)·보조 연락처 — 컬럼 미적용 DB(PGRST204)에서는 빼고 생성한다 (§14-10)
       let inserted = await admin
         .from("experts")
-        .insert({ ...expertRow, birth_year: row.input.birthYear ? parseInt(row.input.birthYear, 10) : null })
+        .insert({
+          ...expertRow,
+          birth_year: row.input.birthYear ? parseInt(row.input.birthYear, 10) : null,
+          secondary_phone: normalizeSecondaryPhone(row.input.secondaryPhone),
+        })
         .select("id")
         .single();
       if (inserted.error && isMissingColumnError(inserted.error)) {
@@ -323,26 +456,19 @@ export async function commitDirectImport(
         );
       }
 
-      // 강의분야 연결
-      const junctions = row.expertiseFields
-        .map((name) => fieldIdByName.get(name))
-        .filter((id): id is string => Boolean(id))
-        .map((fieldId) => ({ expert_id: expertId, field_id: fieldId }));
-      if (junctions.length > 0) {
-        await admin
-          .from("expert_expertise_fields")
-          .upsert(junctions, { ignoreDuplicates: true });
-      }
     } else {
-      // 기존 전문가 — 데이터는 건드리지 않고 관계만 추가한다.
+      // 기존 전문가(link: 타사만 연결 / already: 이미 자사 연결) — 데이터는
+      // 덮어쓰지 않고 **빈 항목만** 채운 뒤 관계를 추가·유지한다.
       // 이용 중지 전문가에게는 신규 관계도 만들지 않는다 (관리모드 중지, 리뷰 4)
       const { data: existing, error: existingError } = await admin
         .from("experts")
-        .select("id, is_active")
+        .select(
+          "id, is_active, organization, job_title, email, region, degree_certifications, bio, birth_year, secondary_phone"
+        )
         .eq("phone", row.phoneE164)
         .maybeSingle();
-      if (existingError?.code === "42703") {
-        // 부재 폴백 (§14-10) — 컬럼 미적용 환경에서만 (리뷰 12)
+      if (existingError && isMissingColumnError(existingError)) {
+        // 부재 폴백 (§14-10) — 컬럼 미적용 환경에서만 (리뷰 12): 관계만 처리
         const { data: legacy } = await admin
           .from("experts")
           .select("id")
@@ -350,36 +476,69 @@ export async function commitDirectImport(
           .maybeSingle();
         if (!legacy) continue;
         expertId = legacy.id;
-        linked += 1;
       } else {
         if (!existing) continue;
         if (existing.is_active === false) continue;
         expertId = existing.id;
-        linked += 1;
+        const fillError = await fillEmptyExpertFields(admin, existing, row);
+        if (fillError) {
+          return {
+            ok: false,
+            error: describeDbError(
+              fillError,
+              `${row.input.name} 정보 보완 중 실패했습니다. 이전 행까지는 처리되었습니다.`
+            ),
+          };
+        }
+      }
+      if (row.status === "already") updated += 1;
+      else linked += 1;
+    }
+
+    // 강의분야 연결 — 신규·기존 모두 추가만 한다(기존 선택은 지우지 않음)
+    const junctions = row.expertiseFields
+      .map((name) => fieldIdByName.get(name))
+      .filter((id): id is string => Boolean(id))
+      .map((fieldId) => ({ expert_id: expertId, field_id: fieldId }));
+    if (junctions.length > 0) {
+      await admin
+        .from("expert_expertise_fields")
+        .upsert(junctions, { ignoreDuplicates: true });
+    }
+
+    // 관계기업 — 자사 링크 (revoked였던 링크는 되살린다). 이미 있는 링크는
+    // 최초 수락 시각과 관계 출처를 유지한다 (already 행은 사실상 no-op).
+    if (row.status === "already") {
+      await admin
+        .from("expert_tenant_links")
+        .update({ status: "active", revoked_at: null })
+        .eq("expert_id", expertId)
+        .eq("tenant_id", g.tenantId);
+    } else {
+      const { error: linkError } = await admin.from("expert_tenant_links").upsert(
+        {
+          expert_id: expertId,
+          tenant_id: g.tenantId,
+          status: "active",
+          accepted_at: nowIso,
+          revoked_at: null,
+          relation_source: "bulk_registered",
+        },
+        { onConflict: "expert_id,tenant_id" }
+      );
+      if (linkError) {
+        return {
+          ok: false,
+          error: describeDbError(
+            linkError.message,
+            `${row.input.name} 관계 등록 중 실패했습니다. 이전 행까지는 등록되었습니다.`
+          ),
+        };
       }
     }
 
-    // 관계기업 — 자사 링크 (revoked였던 링크는 되살린다)
-    const { error: linkError } = await admin.from("expert_tenant_links").upsert(
-      {
-        expert_id: expertId,
-        tenant_id: g.tenantId,
-        status: "active",
-        accepted_at: nowIso,
-        revoked_at: null,
-        relation_source: "bulk_registered",
-      },
-      { onConflict: "expert_id,tenant_id" }
-    );
-    if (linkError) {
-      return {
-        ok: false,
-        error: describeDbError(
-          linkError.message,
-          `${row.input.name} 관계 등록 중 실패했습니다. 이전 행까지는 등록되었습니다.`
-        ),
-      };
-    }
+    // 내부 메모(테넌트 격리) — 비어 있을 때만 채운다
+    await fillTenantMemo(admin, g.tenantId, g.userId, expertId, row.input.memo);
   }
 
   await admin.from("audit_logs").insert({
@@ -387,7 +546,7 @@ export async function commitDirectImport(
     actor_auth_user_id: g.userId,
     action: "expert.bulk_register",
     resource_type: "expert",
-    after_data: { created, linked, skipped: judged.length - actionable.length },
+    after_data: { created, linked, updated, skipped: judged.length - actionable.length },
   });
 
   revalidatePath("/[tenantSlug]/experts", "page");
@@ -395,6 +554,7 @@ export async function commitDirectImport(
     ok: true,
     created,
     linked,
+    updated,
     skipped: judged.length - actionable.length,
   };
 }

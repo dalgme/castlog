@@ -5,7 +5,10 @@ import Link from "next/link";
 import { Download, FileUp } from "lucide-react";
 
 import {
+  DIRECT_IMPORT_HEADERS,
+  DIRECT_IMPORT_MAX_ROWS,
   DIRECT_IMPORT_STATUS_LABELS,
+  isActionableDirectImportStatus,
   type DirectImportPreviewRow,
 } from "@/lib/experts/direct-import";
 import { formatKrMobile } from "@/lib/auth/phone";
@@ -46,9 +49,9 @@ const STATUS_VARIANT: Record<
 };
 
 /**
- * 2. 보유자료로 전문가 가입/등록 — 엑셀(10항목) 업로드 즉시 가입·정보 기입.
+ * 2. 보유자료로 전문가 가입/등록 — 엑셀(16항목) 업로드 즉시 가입·정보 기입.
  * 등록 요청 링크(1번)와 달리 전문가 확인 없이 레코드가 만들어지므로,
- * 미리보기에서 무엇이 생성/연결/건너뜀인지 명확히 보여 준 뒤 확정한다.
+ * 미리보기에서 무엇이 생성/연결/보완/건너뜀인지 명확히 보여 준 뒤 확정한다.
  */
 export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -113,8 +116,7 @@ export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
   }
 
   const actionableCount =
-    preview?.filter((r) => r.status === "create" || r.status === "link")
-      .length ?? 0;
+    preview?.filter((r) => isActionableDirectImportStatus(r.status)).length ?? 0;
 
   return (
     /* 1번(등록 요청)과 성격이 다른 강한 행위(즉시 생성)라 색으로 구획을 가른다
@@ -125,11 +127,13 @@ export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
       </div>
       <CardHeader className="pb-2 pt-4">
         <CardDescription className="text-teal-950/80">
-          회사가 보유한 명단(이름·이메일·핸드폰·계좌·거주지·학위/자격증·강의분야·이력)을
-          올리면 <b>즉시 전문가로 가입·등록</b>되고 우리 회사와의 관계(관계기업)가
-          만들어집니다. 전문가 본인은 이 번호로 휴대폰 인증 로그인하는 순간 자기
-          계정으로 이어받습니다. 명단의 개인정보는 회사가 적법하게 보유한
-          자료여야 하며, 등록 사실 고지는 회사의 책임입니다.
+          회사가 보유한 명단(이름·이메일·핸드폰·계좌·거주지·학위/자격증·강의분야·이력·내부
+          메모)을 올리면 <b>즉시 전문가로 가입·등록</b>되고 우리 회사와의 관계(관계기업)가
+          만들어집니다. 이미 등록된 전문가는 <b>비어 있는 항목만 보완</b>하므로, 이력(상세)·내부
+          메모를 나중에 같은 템플릿으로 덧붙일 수 있습니다. 전문가 본인은 이 번호로 휴대폰
+          인증 로그인하는 순간 자기 계정으로 이어받습니다. 명단의 개인정보는 회사가 적법하게
+          보유한 자료여야 하며, 등록 사실 고지는 회사의 책임입니다. 한 번에 최대{" "}
+          {DIRECT_IMPORT_MAX_ROWS}행.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -140,7 +144,7 @@ export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
               prefetch={false}
             >
               <Download className="mr-1 h-4 w-4" />
-              템플릿 다운로드 (11개 항목)
+              템플릿 다운로드 ({DIRECT_IMPORT_HEADERS.length}개 항목)
             </Link>
           </Button>
           <Input
@@ -165,7 +169,8 @@ export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
           <Alert>
             <AlertDescription>
               완료 — 신규 가입 {result.created}명 · 기존 전문가 관계 추가{" "}
-              {result.linked}명 · 건너뜀 {result.skipped}건.{" "}
+              {result.linked}명 · 이미 등록된 전문가 빈 항목 보완 {result.updated}명 ·
+              건너뜀 {result.skipped}건.{" "}
               <Link
                 href={`/${tenantSlug}/experts/manage`}
                 className="underline underline-offset-2"
@@ -220,7 +225,7 @@ export function DirectImportClient({ tenantSlug }: { tenantSlug: string }) {
             <Button onClick={onCommit} disabled={pending || actionableCount === 0}>
               {pending
                 ? "등록 중..."
-                : `${actionableCount}명 가입/등록 확정`}
+                : `${actionableCount}명 가입/등록·보완 확정`}
             </Button>
           </div>
         )}
