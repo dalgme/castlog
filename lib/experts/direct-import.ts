@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { normalizeKrMobileE164 } from "@/lib/auth/phone";
 import { restoreLeadingZero } from "@/lib/experts/import";
+import { EXPERT_CODE_PATTERN, normalizeExpertCode } from "@/lib/experts/document-import";
 
 /**
  * 보유자료로 전문가 가입/등록 (기획 개정 2026-08-22)
@@ -39,6 +40,7 @@ export const DIRECT_IMPORT_HEADERS = [
   "간략 이력",
   "이력(상세)",
   "내부 메모",
+  "코드넘버",
 ] as const;
 
 export const DIRECT_IMPORT_MAX_ROWS = 800;
@@ -93,6 +95,13 @@ export const directImportRowSchema = z.object({
     .max(DIRECT_IMPORT_MEMO_MAX, `내부 메모는 ${DIRECT_IMPORT_MEMO_MAX}자 이내`)
     .optional()
     .default(""),
+  /** 회사 코드넘버(예: L001) — 선택. 파일 일괄 등록의 파일명 매칭 1순위 (2026-12-30) */
+  code: z
+    .string()
+    .optional()
+    .default("")
+    .transform(normalizeExpertCode)
+    .refine((v) => v === "" || EXPERT_CODE_PATTERN.test(v), "코드넘버는 영문·숫자·하이픈 2~20자 (예: L001)"),
 });
 
 export type DirectImportRowInput = z.infer<typeof directImportRowSchema>;
@@ -191,6 +200,7 @@ export function classifyDirectImportRows(
       bio: (raw.bio ?? "").trim(),
       detailedBio: (raw.detailedBio ?? "").trim(),
       memo: (raw.memo ?? "").trim(),
+      code: normalizeExpertCode(raw.code ?? ""),
     };
     const expertiseFields = splitExpertiseFields(input.expertiseFieldsText);
 

@@ -125,10 +125,11 @@ export function DocumentImportClient() {
           3. 파일 일괄 등록 (보유 서류)
         </CardTitle>
         <p className="pt-1 text-xs leading-relaxed text-sky-900/80">
-          기업이 보관해 온 전문가 서류(이력서·신분증사본·통장사본)를 한 번에
-          올립니다. 파일명 속 <b>휴대폰 뒷 4자리 또는 이름</b>으로 전문가를 자동
-          매칭하고, 파일명 키워드(이력/신분/통장)로 유형을 추정합니다 — 표에서
-          바로 고칠 수 있습니다. 여러 서류가 한 파일에 섞였으면{" "}
+          기업이 보관해 온 전문가 서류(이력서·프로필·신분증사본·통장사본)를 한 번에
+          올립니다. 파일명 속 <b>회사 코드넘버(예: L001)</b> → <b>휴대폰 뒷 4자리</b> →{" "}
+          <b>이름</b> 순으로 전문가를 자동 매칭하고, 파일명 키워드(이력/프로필/신분/통장)로
+          유형을 추정합니다 — 표에서 바로 고칠 수 있습니다. 코드넘버는 전문가 관리 탭이나
+          보유자료 템플릿의 ‘코드넘버’ 열로 넣습니다. 여러 서류가 한 파일에 섞였으면{" "}
           <b>통합서류(혼합)</b>로 등록되며 가장 민감한 서류 기준으로 보호됩니다.
         </p>
       </CardHeader>
@@ -148,9 +149,10 @@ export function DocumentImportClient() {
           className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-sky-600 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-sky-700"
         />
         <p className="text-xs text-muted-foreground">
-          예: <code>홍길동_이력서.pdf</code>, <code>김철수_5678_통장.jpg</code>,{" "}
-          <code>박영희_제출서류.pdf</code>(통합). PDF·이미지·오피스·한글, 파일당
-          10MB, 한 번에 200개까지.
+          예: <code>L001_홍길동_이력서.pdf</code>, <code>L001 프로필.pdf</code>,{" "}
+          <code>김철수_5678_통장.jpg</code>, <code>박영희_제출서류.pdf</code>(통합).
+          PDF·이미지·오피스·한글, 파일당 10MB, 한 번에 200개까지. 화면에서 바로 보이는
+          형식은 PDF·이미지·DOCX·XLSX이고, HWP·PPT는 ‘원본 열기’로만 열립니다.
         </p>
 
         {pending && rows === null && !progress && (
@@ -195,7 +197,7 @@ export function DocumentImportClient() {
                           {(row.candidates.length > 0 ? row.candidates : roster).map(
                             (c) => (
                               <option key={c.id} value={c.id}>
-                                {c.name} (…{c.phoneTail})
+                                {c.code ? `${c.code} · ` : ""}{c.name} (…{c.phoneTail})
                               </option>
                             )
                           )}
@@ -203,7 +205,7 @@ export function DocumentImportClient() {
                             <optgroup label="전체 전문가">
                               {roster.map((c) => (
                                 <option key={`all-${c.id}`} value={c.id}>
-                                  {c.name} (…{c.phoneTail})
+                                  {c.code ? `${c.code} · ` : ""}{c.name} (…{c.phoneTail})
                                 </option>
                               ))}
                             </optgroup>
