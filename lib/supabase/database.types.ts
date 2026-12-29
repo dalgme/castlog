@@ -4394,6 +4394,7 @@ export type Database = {
           created_at: string
           expert_id: string
           id: string
+          internal_code: string | null
           memo: string | null
           rating: number | null
           tenant_id: string
@@ -4404,6 +4405,7 @@ export type Database = {
           created_at?: string
           expert_id: string
           id?: string
+          internal_code?: string | null
           memo?: string | null
           rating?: number | null
           tenant_id: string
@@ -4414,6 +4416,7 @@ export type Database = {
           created_at?: string
           expert_id?: string
           id?: string
+          internal_code?: string | null
           memo?: string | null
           rating?: number | null
           tenant_id?: string

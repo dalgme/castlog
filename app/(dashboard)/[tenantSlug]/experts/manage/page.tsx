@@ -16,6 +16,25 @@ import {
 
 export const metadata = { title: "전문가 관리" };
 
+type TenantProfileRow = { expert_id: string; rating: number | null; memo: string | null; internal_code: string | null };
+
+/**
+ * 자사 평점·메모·코드넘버. 코드넘버 컬럼(2026-12-30) 미적용 DB에서는 코드 없이 다시 읽는다 (§14-10 부재 폴백).
+ */
+async function loadTenantProfiles(
+  supabase: ReturnType<typeof createClient>,
+  expertIds: string[]
+): Promise<{ data: TenantProfileRow[] }> {
+  const full = await supabase
+    .from("expert_tenant_profiles")
+    .select("expert_id, rating, memo, internal_code")
+    .in("expert_id", expertIds);
+  if (!full.error) return { data: full.data ?? [] };
+  if (full.error.code !== "42703") return { data: [] };
+  const basic = await supabase.from("expert_tenant_profiles").select("expert_id, rating, memo").in("expert_id", expertIds);
+  return { data: (basic.data ?? []).map((p) => ({ ...p, internal_code: null })) };
+}
+
 /**
  * 전문가 관리 탭 (기획 확정 2026-08-22)
  *
@@ -73,12 +92,7 @@ export default async function ExpertManagePage({
     { data: expertiseLinks },
     { data: expertiseFields },
   ] = await Promise.all([
-    expertIds.length
-      ? supabase
-          .from("expert_tenant_profiles")
-          .select("expert_id, rating, memo")
-          .in("expert_id", expertIds)
-      : Promise.resolve({ data: [] as { expert_id: string; rating: number | null; memo: string | null }[] }),
+    expertIds.length ? loadTenantProfiles(supabase, expertIds) : Promise.resolve({ data: [] as TenantProfileRow[] }),
     supabase
       .from("tenant_recruit_fields")
       .select("id, name")
@@ -132,6 +146,7 @@ export default async function ExpertManagePage({
       expertiseFields: expertiseByExpert.get(l.experts!.id) ?? [],
       rating: profileByExpert.get(l.experts!.id)?.rating ?? null,
       memo: profileByExpert.get(l.experts!.id)?.memo ?? null,
+      code: profileByExpert.get(l.experts!.id)?.internal_code ?? null,
       recruitFieldIds: recruitByExpert.get(l.experts!.id) ?? [],
     }))
     .sort((a, b) => a.name.localeCompare(b.name, "ko"));

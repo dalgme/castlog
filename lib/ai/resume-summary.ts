@@ -48,12 +48,20 @@ export const PROFILE_SOURCE_KIND = "profile";
 
 /** 활성 이력서 1건 — RLS가 열람 권한을 판정한다 (0012 개정: 자사 임직원 누구나) */
 export async function findActiveResume(expertId: string): Promise<ResumeDocInfo | null> {
+  return findActiveDocument(expertId, "resume");
+}
+
+/**
+ * 유형별 활성 문서 1건 (세션 RLS — 열람 권한이 없으면 null). 이력서·프로필(2026-12-30) 버튼이 쓴다.
+ * 프로필 유형이 아직 열리지 않은 DB(마이그레이션 전)에서는 행이 없을 뿐 오류가 아니다.
+ */
+export async function findActiveDocument(expertId: string, documentType: "resume" | "profile"): Promise<ResumeDocInfo | null> {
   const supabase = createClient();
   const { data } = await supabase
     .from("expert_documents")
     .select("id, file_name, mime_type, created_at")
     .eq("expert_id", expertId)
-    .eq("document_type", "resume")
+    .eq("document_type", documentType)
     .eq("status", "active")
     .order("created_at", { ascending: false })
     .limit(1)

@@ -146,6 +146,7 @@ const HEADER_TO_KEY: Record<string, keyof DirectImportRowInput | "expertiseField
   "간략 이력": "bio",
   "이력(상세)": "detailedBio",
   "내부 메모": "memo",
+  코드넘버: "code",
 };
 
 /**
@@ -230,34 +231,58 @@ async function fillEmptyExpertFields(
 }
 
 /**
- * 테넌트별 내부 메모 — 비어 있을 때만 채운다 (담당자가 적어 둔 메모를
+ * 테넌트별 내부 메모·코드넘버 — 비어 있을 때만 채운다 (담당자가 적어 둔 메모·코드를
  * 업로드가 지우면 안 된다). 테넌트 격리 테이블이라 전문가에게는 보이지 않는다.
+ * 코드넘버가 다른 전문가에게 이미 부여돼 있으면(유일 인덱스) 코드만 건너뛰고 메모는 채운다.
+ * 코드 컬럼 미적용 DB(마이그레이션 전)에서는 코드 없이 메모만 채운다 (§14-10).
  */
 async function fillTenantMemo(
   admin: ReturnType<typeof createAdminClient>,
   tenantId: string,
   userId: string,
   expertId: string,
-  memo: string
+  memo: string,
+  code = ""
 ): Promise<void> {
-  if (!memo) return;
-  const { data: profile } = await admin
+  if (!memo && !code) return;
+  const { data: profile, error: readError } = await admin
     .from("expert_tenant_profiles")
-    .select("id, memo")
+    .select("id, memo, internal_code")
     .eq("tenant_id", tenantId)
     .eq("expert_id", expertId)
     .maybeSingle();
-  if (profile && !isBlank(profile.memo)) return;
-  await admin.from("expert_tenant_profiles").upsert(
-    {
-      tenant_id: tenantId,
-      expert_id: expertId,
-      memo,
-      ...(profile ? {} : { rating: null }),
-      updated_by: userId,
-    },
+  let current: { memo: string | null; internal_code: string | null } | null = profile ?? null;
+  let codeReady = true;
+  if (readError?.code === "42703") {
+    codeReady = false;
+    const basic = await admin
+      .from("expert_tenant_profiles")
+      .select("id, memo")
+      .eq("tenant_id", tenantId)
+      .eq("expert_id", expertId)
+      .maybeSingle();
+    current = basic.data ? { memo: basic.data.memo, internal_code: null } : null;
+  }
+  const memoToSet = memo && (!current || isBlank(current.memo)) ? memo : null;
+  const codeToSet = codeReady && code && (!current || isBlank(current.internal_code)) ? code : null;
+  if (!memoToSet && !codeToSet) return;
+
+  const base = {
+    tenant_id: tenantId,
+    expert_id: expertId,
+    ...(current ? {} : { rating: null }),
+    updated_by: userId,
+  };
+  const { error } = await admin.from("expert_tenant_profiles").upsert(
+    { ...base, ...(memoToSet ? { memo: memoToSet } : {}), ...(codeToSet ? { internal_code: codeToSet } : {}) },
     { onConflict: "tenant_id,expert_id" }
   );
+  // 코드 충돌(이미 다른 전문가의 코드) — 코드만 빼고 메모는 살린다
+  if (error && codeToSet && error.code === "23505" && memoToSet) {
+    await admin
+      .from("expert_tenant_profiles")
+      .upsert({ ...base, memo: memoToSet }, { onConflict: "tenant_id,expert_id" });
+  }
 }
 
 /** 1단계: 파일 파싱 + 검증 미리보기 */
@@ -538,7 +563,7 @@ export async function commitDirectImport(
     }
 
     // 내부 메모(테넌트 격리) — 비어 있을 때만 채운다
-    await fillTenantMemo(admin, g.tenantId, g.userId, expertId, row.input.memo);
+    await fillTenantMemo(admin, g.tenantId, g.userId, expertId, row.input.memo, row.input.code);
   }
 
   await admin.from("audit_logs").insert({

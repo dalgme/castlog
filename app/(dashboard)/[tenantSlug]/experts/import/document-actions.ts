@@ -18,9 +18,11 @@ import {
 } from "@/lib/experts/documents";
 import {
   classifyDocFileName,
+  extractCodeCandidates,
   extractPhoneTail,
   isBulkDocType,
   nameMatches,
+  normalizeExpertCode,
   type BulkDocType,
 } from "@/lib/experts/document-import";
 
@@ -69,7 +71,35 @@ async function gate(): Promise<Gate> {
   return { ok: true, tenantId, userId: user.id, role };
 }
 
-export type DocImportCandidate = { id: string; name: string; phoneTail: string };
+export type DocImportCandidate = {
+  id: string;
+  name: string;
+  phoneTail: string;
+  /** 회사 코드넘버(expert_tenant_profiles.internal_code) — 없으면 null */
+  code: string | null;
+};
+
+/**
+ * 자사 코드넘버 → 전문가 id. 코드는 테넌트 격리 표에 있어 세션(RLS) 클라이언트로 읽는다.
+ * 컬럼 미적용 DB(마이그레이션 전)에서는 빈 맵 — 코드 매칭만 빠지고 나머지는 그대로 동작 (§14-10).
+ */
+async function loadExpertCodes(
+  supabase: ReturnType<typeof createClient>,
+  expertIds: string[]
+): Promise<Map<string, string>> {
+  const byExpert = new Map<string, string>();
+  if (expertIds.length === 0) return byExpert;
+  const { data, error } = await supabase
+    .from("expert_tenant_profiles")
+    .select("expert_id, internal_code")
+    .in("expert_id", expertIds)
+    .not("internal_code", "is", null);
+  if (error) return byExpert;
+  for (const row of data ?? []) {
+    if (row.internal_code) byExpert.set(row.expert_id, normalizeExpertCode(row.internal_code));
+  }
+  return byExpert;
+}
 
 export type DocImportRow = {
   fileName: string;
@@ -117,7 +147,7 @@ export async function analyzeDocumentImport(
   }
 
   const admin = createAdminClient();
-  const [{ data: experts }, { data: docs }] = await Promise.all([
+  const [{ data: experts }, { data: docs }, codeByExpert] = await Promise.all([
     admin
       .from("experts")
       .select("id, name, phone")
@@ -131,16 +161,20 @@ export async function analyzeDocumentImport(
       .select("expert_id, document_type, uploaded_by_tenant_id")
       .in("expert_id", expertIds)
       .eq("status", "active"),
+    loadExpertCodes(supabase, expertIds),
   ]);
 
   const roster: DocImportCandidate[] = (experts ?? []).map((e) => ({
     id: e.id,
     name: e.name,
     phoneTail: e.phone.replace(/\D/g, "").slice(-4),
+    code: codeByExpert.get(e.id) ?? null,
   }));
   const byTail = new Map<string, DocImportCandidate[]>();
+  const byCode = new Map<string, DocImportCandidate>();
   for (const e of roster) {
     byTail.set(e.phoneTail, [...(byTail.get(e.phoneTail) ?? []), e]);
+    if (e.code) byCode.set(e.code, e);
   }
   const docKey = (expertId: string, type: string) => `${expertId}:${type}`;
   const existing = new Map<string, string | null>();
@@ -154,7 +188,16 @@ export async function analyzeDocumentImport(
 
     let matched: DocImportCandidate | null = null;
     let candidates: DocImportCandidate[] = [];
-    if (tail && byTail.has(tail)) {
+    // 1순위: 회사 코드넘버 (2026-12-30) — 파일명 속 코드 꼴 토큰 중 회사 코드 목록에 있는 것.
+    // 코드는 회사 안에서 유일하므로 후보가 둘일 수 없다.
+    for (const code of extractCodeCandidates(fileName)) {
+      const hit = byCode.get(code);
+      if (hit) {
+        matched = hit;
+        break;
+      }
+    }
+    if (!matched && tail && byTail.has(tail)) {
       const hits = byTail.get(tail)!;
       if (hits.length === 1) matched = hits[0]!;
       else candidates = hits;
@@ -328,11 +371,14 @@ export async function uploadBulkExpertDocument(
 export type DocStatusRow = {
   expertId: string;
   name: string;
+  /** 회사 코드넘버 */
+  code: string | null;
   organization: string | null;
   jobTitle: string | null;
   phone: string;
   email: string | null;
   hasResume: boolean;
+  hasProfile: boolean;
   hasIdCard: boolean;
   hasBank: boolean;
   hasCombined: boolean;
@@ -358,7 +404,7 @@ export async function getDocumentImportStatus(): Promise<
   if (expertIds.length === 0) return { ok: true, rows: [] };
 
   const admin = createAdminClient();
-  const [{ data: experts }, { data: docs }] = await Promise.all([
+  const [{ data: experts }, { data: docs }, codeByExpert] = await Promise.all([
     admin
       .from("experts")
       .select("id, name, phone, email, organization, job_title")
@@ -371,6 +417,7 @@ export async function getDocumentImportStatus(): Promise<
       .select("expert_id, document_type")
       .in("expert_id", expertIds)
       .eq("status", "active"),
+    loadExpertCodes(supabase, expertIds),
   ]);
 
   const typesByExpert = new Map<string, Set<string>>();
@@ -387,11 +434,13 @@ export async function getDocumentImportStatus(): Promise<
       return {
         expertId: e.id,
         name: e.name,
+        code: codeByExpert.get(e.id) ?? null,
         organization: e.organization,
         jobTitle: e.job_title,
         phone: e.phone,
         email: e.email,
         hasResume: set.has("resume"),
+        hasProfile: set.has("profile"),
         hasIdCard: set.has("id_card_copy"),
         hasBank: set.has("bank_account_copy"),
         hasCombined: set.has("combined"),

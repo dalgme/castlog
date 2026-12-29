@@ -9,7 +9,7 @@ import { isMissingTableError } from "@/lib/supabase/errors";
 import { practiceFromUser } from "@/lib/auth/tenant";
 import { explainActionError } from "@/lib/ux/action-errors";
 import { requireTenantStaff } from "@/lib/projects/team";
-import { findActiveResume, getOrGenerateResumeSummary, type ResumeSummaryView } from "@/lib/ai/resume-summary";
+import { findActiveDocument, findActiveResume, getOrGenerateResumeSummary, type ResumeSummaryView } from "@/lib/ai/resume-summary";
 
 /**
  * 전문가 인사이트 액션 (기획 승인 2026-11-07 — 1단계): 이력서 보기 · AI 이력 요약 · 자격메모 이력.
@@ -23,21 +23,37 @@ import { findActiveResume, getOrGenerateResumeSummary, type ResumeSummaryView } 
 const NOT_READY = "이 기능은 아직 열리지 않았습니다 (상태 미충족 — 데이터베이스 마이그레이션 0012 적용 전). 관리자에게 적용을 요청해 주세요.";
 
 export type ResumeInfoResult =
-  | { ok: true; documentId: string | null; fileName: string | null; hasProfileText: boolean }
+  | {
+      ok: true;
+      documentId: string | null;
+      fileName: string | null;
+      hasProfileText: boolean;
+      /** 활성 프로필 **파일**(document_type=profile) — '프로필' 버튼이 미리보기로 연다 (2026-12-30) */
+      profileDocumentId: string | null;
+    }
   | { ok: false; error: string };
 
-/** 활성 이력서 유무·문서 id — '이력서 보기' 버튼이 미리보기 창을 열 때 쓴다. 파일이 없으면 프로필 이력 유무도 */
+/**
+ * 활성 이력서·프로필 파일 유무와 문서 id — '이력서'·'프로필' 버튼이 미리보기 창을 열 때 쓴다.
+ * 파일이 없으면 프로필 이력(텍스트) 유무도 함께.
+ */
 export async function getExpertResumeInfo(expertId: string): Promise<ResumeInfoResult> {
   const gate = await requireTenantStaff();
   if (!gate.ok) return gate;
   if (!z.string().uuid().safeParse(expertId).success) return { ok: false, error: "전문가를 확인하세요." };
-  const resume = await findActiveResume(expertId);
+  const [resume, profile] = await Promise.all([findActiveResume(expertId), findActiveDocument(expertId, "profile")]);
   let hasProfileText = false;
   if (!resume) {
     const { data } = await createAdminClient().from("experts").select("bio").eq("id", expertId).maybeSingle();
     hasProfileText = Boolean(data?.bio?.trim());
   }
-  return { ok: true, documentId: resume?.documentId ?? null, fileName: resume?.fileName ?? null, hasProfileText };
+  return {
+    ok: true,
+    documentId: resume?.documentId ?? null,
+    fileName: resume?.fileName ?? null,
+    hasProfileText,
+    profileDocumentId: profile?.documentId ?? null,
+  };
 }
 
 export type ExpertProfileView = {
@@ -59,6 +75,9 @@ export type ExpertProfileView = {
   /** 활성 이력서 파일이 있으면 그 문서 id — 프로필 창에서 파일도 열 수 있게 */
   resumeDocumentId: string | null;
   resumeFileName: string | null;
+  /** 활성 프로필 파일이 있으면 그 문서 id (2026-12-30) */
+  profileDocumentId: string | null;
+  profileFileName: string | null;
 };
 
 export type ExpertProfileResult = { ok: true; view: ExpertProfileView } | { ok: false; error: string };
@@ -89,9 +108,10 @@ export async function getExpertProfileView(expertId: string): Promise<ExpertProf
   }
   if (!expert) return { ok: false, error: "전문가를 찾을 수 없습니다 (상태 미충족 — 삭제되었거나 이용 중지된 전문가). 목록을 새로 고쳐 주세요." };
 
-  const [{ data: fieldRows }, resume] = await Promise.all([
+  const [{ data: fieldRows }, resume, profileDoc] = await Promise.all([
     admin.from("expert_expertise_fields").select("expertise_fields (name)").eq("expert_id", expertId),
     findActiveResume(expertId),
+    findActiveDocument(expertId, "profile"),
   ]);
   const expertise = (fieldRows ?? [])
     .map((r) => (r.expertise_fields as { name: string } | null)?.name)
@@ -116,6 +136,8 @@ export async function getExpertProfileView(expertId: string): Promise<ExpertProf
       bio: expert.bio?.trim() ? expert.bio : null,
       resumeDocumentId: resume?.documentId ?? null,
       resumeFileName: resume?.fileName ?? null,
+      profileDocumentId: profileDoc?.documentId ?? null,
+      profileFileName: profileDoc?.fileName ?? null,
     },
   };
 }

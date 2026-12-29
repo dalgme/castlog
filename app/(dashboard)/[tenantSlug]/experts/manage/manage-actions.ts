@@ -10,6 +10,7 @@ import { canExecTenant } from "@/lib/auth/exec-policy";
 import { roleFromUser, tenantIdFromUser } from "@/lib/auth/tenant";
 import { getTenantModules } from "@/lib/modules/server";
 import { explainActionError } from "@/lib/ux/action-errors";
+import { EXPERT_CODE_PATTERN, normalizeExpertCode } from "@/lib/experts/document-import";
 
 export type ManageResult = { ok: true } | { ok: false; error: string };
 
@@ -46,10 +47,16 @@ const profileSchema = z.object({
   // 5점 만점 (기획 지시 2026-11-08 — 종전 1~10)
   rating: z.number().int().min(1).max(5, "자사 평점은 5점 만점입니다.").nullable(),
   memo: z.string().trim().max(2000),
+  // 회사 코드넘버 (2026-12-30) — 비우면 코드 없음. 생략한 호출자는 종전 값을 유지한다
+  code: z
+    .string()
+    .transform(normalizeExpertCode)
+    .refine((v) => v === "" || EXPERT_CODE_PATTERN.test(v), "코드넘버는 영문·숫자·하이픈 2~20자입니다 (예: L001).")
+    .optional(),
 });
 
 /**
- * 테넌트별 전문가 평점·메모 저장 (전문가 관리 탭 — 기획 확정 2026-08-22).
+ * 테넌트별 전문가 평점·메모·코드넘버 저장 (전문가 관리 탭 — 기획 확정 2026-08-22, 코드 2026-12-30).
  * 프로젝트 평가(expert_evaluations)와 별개인 회사 차원의 총평이다.
  * 전문가 본인에게는 보이지 않는다 (RLS).
  */
@@ -57,6 +64,7 @@ export async function saveExpertTenantProfile(input: {
   expertId: string;
   rating: number | null;
   memo: string;
+  code?: string;
 }): Promise<ManageResult> {
   const g = await gate();
   if (!g.ok) return g;
@@ -73,11 +81,24 @@ export async function saveExpertTenantProfile(input: {
       expert_id: parsed.data.expertId,
       rating: parsed.data.rating,
       memo: parsed.data.memo || null,
+      ...(parsed.data.code === undefined ? {} : { internal_code: parsed.data.code || null }),
       updated_by: g.userId,
     },
     { onConflict: "tenant_id,expert_id" }
   );
   if (error) {
+    if (error.code === "23505" && error.message.includes("expert_tenant_profiles_code_uidx")) {
+      return {
+        ok: false,
+        error: `코드넘버 ${parsed.data.code}는 이미 다른 전문가에게 부여되어 있습니다 (규칙 — 회사 안에서 코드는 하나뿐). 그 전문가의 코드를 먼저 바꾸거나 다른 코드를 쓰세요.`,
+      };
+    }
+    if (error.code === "42703") {
+      return {
+        ok: false,
+        error: "코드넘버 저장소가 아직 열리지 않았습니다 (상태 미충족 — 데이터베이스 마이그레이션 적용 전). 캐스트로그에 적용을 요청해 주세요.",
+      };
+    }
     return {
       ok: false,
       error: await explainActionError(error.message, "평점·메모 저장에 실패했습니다."),

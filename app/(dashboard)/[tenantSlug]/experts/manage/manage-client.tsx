@@ -33,6 +33,8 @@ export type ManagedExpertRow = {
   expertiseFields: string[]; // 전문가의 강의분야 (전역)
   rating: number | null;
   memo: string | null;
+  /** 회사 코드넘버(예: L001) — 파일 일괄 등록의 파일명 매칭 1순위 (2026-12-30) */
+  code: string | null;
   recruitFieldIds: string[]; // 자사 섭외분야 배정
 };
 
@@ -65,11 +67,13 @@ export function ManageClient({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRating, setEditRating] = useState<string>("");
   const [editMemo, setEditMemo] = useState<string>("");
+  const [editCode, setEditCode] = useState<string>("");
 
   function startEdit(row: ManagedExpertRow) {
     setEditingId(row.expertId);
     setEditRating(row.rating ? String(row.rating) : "");
     setEditMemo(row.memo ?? "");
+    setEditCode(row.code ?? "");
   }
 
   function saveProfile(expertId: string) {
@@ -79,6 +83,7 @@ export function ManageClient({
         expertId,
         rating: editRating ? Number(editRating) : null,
         memo: editMemo,
+        code: editCode,
       });
       if (!r.ok) setError(r.error);
       else {
@@ -109,6 +114,7 @@ export function ManageClient({
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[96px]">코드</TableHead>
               <TableHead>전문가</TableHead>
               <TableHead>관계</TableHead>
               <TableHead>강의분야</TableHead>
@@ -123,6 +129,23 @@ export function ManageClient({
               const editing = editingId === row.expertId;
               return (
                 <TableRow key={row.expertId}>
+                  <TableCell>
+                    {editing ? (
+                      <input
+                        type="text"
+                        value={editCode}
+                        onChange={(e) => setEditCode(e.target.value)}
+                        maxLength={20}
+                        placeholder="L001"
+                        title="회사 코드넘버 — 파일 일괄 등록 때 파일명 속 이 코드로 전문가를 찾습니다"
+                        className="h-8 w-[88px] rounded-md border bg-background px-2 font-mono text-xs uppercase"
+                      />
+                    ) : row.code ? (
+                      <span className="font-mono text-xs">{row.code}</span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Link
                       href={`/${tenantSlug}/experts/${row.expertId}`}

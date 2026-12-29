@@ -48,12 +48,14 @@ export async function DocumentStatusSection() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead>코드</TableHead>
                   <TableHead>전문가명</TableHead>
                   <TableHead>소속</TableHead>
                   <TableHead>직위</TableHead>
                   <TableHead>연락처</TableHead>
                   <TableHead>이메일</TableHead>
                   <TableHead className="text-center">이력서</TableHead>
+                  <TableHead className="text-center">프로필</TableHead>
                   <TableHead className="text-center">신분증사본</TableHead>
                   <TableHead className="text-center">통장사본</TableHead>
                   <TableHead className="text-center">통합본</TableHead>
@@ -62,6 +64,9 @@ export async function DocumentStatusSection() {
               <TableBody>
                 {result.rows.map((row) => (
                   <TableRow key={row.expertId}>
+                    <TableCell className="whitespace-nowrap font-mono text-xs">
+                      {row.code ?? <span className="text-muted-foreground">-</span>}
+                    </TableCell>
                     <TableCell className="whitespace-nowrap font-medium">
                       {row.name}
                     </TableCell>
@@ -79,6 +84,9 @@ export async function DocumentStatusSection() {
                     </TableCell>
                     <TableCell className="text-center">
                       <Presence has={row.hasResume} />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Presence has={row.hasProfile} />
                     </TableCell>
                     <TableCell className="text-center">
                       <Presence has={row.hasIdCard} />

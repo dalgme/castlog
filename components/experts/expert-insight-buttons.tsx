@@ -35,11 +35,12 @@ import {
  * 이력서 보기 · (프로필) · AI 이력 요약 · 자격메모 이력. 전문가 목록·섭외 후보 검색·섭외후보 등록·
  * (2단계) 리스트 작성에서 같은 부품을 쓴다. 표 행 안에서 쓰므로 클릭 전파를 막는다.
  *
- * 노출 규칙 (기획 지시 2026-12-29 — resume 판정이 넘어온 경우):
+ * 노출 규칙 (기획 지시 2026-12-29 · 개정 2026-12-30 — resume 판정이 넘어온 경우):
  *  - 이력서 파일(doc) 있음 → '이력서'가 파일 미리보기를 연다
  *  - 파일 없음 · 프로필 이력(text) 있음 → '이력서'가 프로필 이력 창을 연다 (보유자료 일괄등록 전문가)
- *  - 둘 다 있음 → '프로필' 버튼이 따로 보인다
- *  - 둘 다 없음 → '이력서'·'AI 요약' 버튼을 노출하지 않는다 (눌러도 "없습니다"만 뜨는 버튼 금지, §14-7)
+ *  - 프로필 파일(profileDoc) 있음 → '프로필'이 그 파일 미리보기를 연다 (이력서·프로필을 별도 파일로 보관한 기업)
+ *  - 프로필 파일은 없고 이력서 파일 + 프로필 이력이 둘 다 있음 → '프로필'이 프로필 이력 창을 연다
+ *  - 셋 다 없음 → '이력서'·'프로필'·'AI 요약' 버튼을 노출하지 않는다 (눌러도 "없습니다"만 뜨는 버튼 금지, §14-7)
  *  resume을 안 넘긴 호출자는 종전처럼 버튼을 보이고 클릭 때 판정한다.
  */
 export function ExpertInsightButtons({
@@ -73,8 +74,9 @@ export function ExpertInsightButtons({
   const [profileMode, setProfileMode] = useState<"resume" | "profile" | null>(null);
 
   const known = resume !== null;
+  const profileDoc = known && Boolean(resume.profileDoc);
   const showResume = !known || resume.doc || resume.text;
-  const showProfile = known && resume.doc && resume.text;
+  const showProfile = profileDoc || (known && resume.doc && resume.text);
   const showSummary = showResume;
 
   const btn = cn(
@@ -109,6 +111,28 @@ export function ExpertInsightButtons({
     });
   }
 
+  function openProfile(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!profileDoc) {
+      setProfileMode("profile");
+      return;
+    }
+    // 프로필 파일이 있으면 이력서처럼 새 창 미리보기 (열람 기록이 남는다)
+    startTransition(async () => {
+      const r = await getExpertResumeInfo(expertId);
+      if (!r.ok) {
+        toast({ variant: "destructive", description: r.error });
+        return;
+      }
+      if (r.profileDocumentId) {
+        window.open(`/${tenantSlug}/experts/documents/${r.profileDocumentId}/preview`, "_blank", "noopener");
+        return;
+      }
+      // 목록을 그린 뒤 파일이 교체·파기된 경우 — 프로필 이력 창으로 대신 연다
+      setProfileMode("profile");
+    });
+  }
+
   return (
     <span className={cn("inline-flex flex-wrap items-center gap-1", className)} onClick={(e) => e.stopPropagation()}>
       {showResume && (
@@ -130,8 +154,9 @@ export function ExpertInsightButtons({
         <button
           type="button"
           className={btn}
-          onClick={(e) => { e.stopPropagation(); setProfileMode("profile"); }}
-          title="프로필(소속·학위·강의분야·이력)을 봅니다 — 이력서 파일과 별도"
+          disabled={pending}
+          onClick={openProfile}
+          title={profileDoc ? "프로필 파일을 새 창에서 봅니다 (열람 기록이 남습니다)" : "프로필(소속·학위·강의분야·이력)을 봅니다 — 이력서 파일과 별도"}
         >
           <UserRound className={cn(icon, "text-emerald-700")} aria-hidden /> 프로필
         </button>
@@ -266,6 +291,13 @@ function ExpertProfileDialog({
                   <Button type="button" size="sm" variant="outline" className="h-7 text-xs" asChild>
                     <a href={`/${tenantSlug}/experts/documents/${view.resumeDocumentId}/preview`} target="_blank" rel="noopener">
                       <FileText className="mr-1 h-3 w-3" aria-hidden /> 이력서 파일 열기
+                    </a>
+                  </Button>
+                )}
+                {view.profileDocumentId && (
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" asChild>
+                    <a href={`/${tenantSlug}/experts/documents/${view.profileDocumentId}/preview`} target="_blank" rel="noopener">
+                      <UserRound className="mr-1 h-3 w-3" aria-hidden /> 프로필 파일 열기
                     </a>
                   </Button>
                 )}

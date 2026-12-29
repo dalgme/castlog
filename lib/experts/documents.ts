@@ -11,6 +11,8 @@ export const EXPERT_DOCUMENT_BUCKET = "expert-documents";
 /** 서류함에 슬롯으로 노출하는 표준 업로드 유형 (signature는 서명 캔버스로 별도 수집) */
 export const STANDARD_UPLOAD_DOCUMENT_TYPES = [
   "resume",
+  // 프로필 — 이력서와 별도 파일로 보관해 온 기업의 파일(2026-12-30). 열람 규칙은 이력서와 같다.
+  "profile",
   "bank_account_copy",
   "id_card_copy",
   "business_card",
@@ -32,6 +34,7 @@ export type UploadableDocumentType = (typeof UPLOADABLE_DOCUMENT_TYPES)[number];
 
 export const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   resume: "이력서",
+  profile: "프로필",
   bank_account_copy: "통장사본",
   id_card_copy: "신분증사본",
   business_card: "명함",
