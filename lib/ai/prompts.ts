@@ -9,7 +9,8 @@
 /** 현재 활성 프롬프트 버전 (변경 시 반드시 올릴 것) */
 export const AI_PROMPT_VERSIONS = {
   engagement_rationale: "v1.0.0",
-  resume_summary: "v1.0.0",
+  // v1.1.0 (2026-12-29): 원문이 이력서 파일이 아니라 프로필 이력(텍스트)일 때의 지시문 변형 추가
+  resume_summary: "v1.1.0",
 } as const;
 
 /**
@@ -31,7 +32,10 @@ export function resumeSummarySystem(): string {
   ].join("\n");
 }
 
-export function resumeSummaryInstruction(expertName: string): string {
+export function resumeSummaryInstruction(expertName: string, source: "document" | "profile" = "document"): string {
+  if (source === "profile") {
+    return `아래는 전문가 '${expertName}'의 프로필에 적힌 이력(텍스트)입니다. 파일 이력서가 아니라 회사가 보유한 명단에서 옮긴 글이라 표기가 고르지 않을 수 있습니다. 규칙에 따라 다섯 항목으로 요약하세요.`;
+  }
   return `아래 문서는 전문가 '${expertName}'의 이력서입니다. 규칙에 따라 다섯 항목으로 요약하세요.`;
 }
 

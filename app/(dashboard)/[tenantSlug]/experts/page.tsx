@@ -32,6 +32,7 @@ import { ExpertRatingCell } from "./rating-cell";
 import { ExpertRecruitFieldsCell } from "./recruit-fields-cell";
 import { ExpertNotesCell } from "./notes-cell";
 import { ExpertInsightButtons } from "@/components/experts/expert-insight-buttons";
+import { loadResumeAvailability, NO_RESUME } from "@/lib/experts/resume-availability";
 import { ExpertRecommendDialog } from "./recommend-dialog";
 import { InvitationActions } from "./invitation-actions";
 import { ExpertQuickTag } from "./expert-quick-tag";
@@ -395,6 +396,7 @@ export default async function TenantExpertsPage({
     { data: evaluationRows },
     profilesResult,
     notesResult,
+    resumeByExpert,
   ] = await Promise.all([
     linkedIds.length
       ? supabase
@@ -408,10 +410,11 @@ export default async function TenantExpertsPage({
           .select("expert_id, score")
           .in("expert_id", linkedIds)
       : Promise.resolve({ data: null }),
+    // 등록 메모(memo)도 — 메모 건수에 1건으로 센다 (2026-12-29)
     pageIds.length
       ? supabase
           .from("expert_tenant_profiles")
-          .select("expert_id, rating")
+          .select("expert_id, rating, memo")
           .in("expert_id", pageIds)
       : Promise.resolve({ data: null, error: null }),
     // 메모 건수 — 테이블 미생성(마이그레이션 전)이면 빈 목록으로 동작
@@ -421,6 +424,8 @@ export default async function TenantExpertsPage({
           .select("expert_id")
           .in("expert_id", pageIds)
       : Promise.resolve({ data: null, error: null }),
+    // 이력서 파일·프로필 이력 유무 — 버튼 노출 판정 (기획 지시 2026-12-29)
+    loadResumeAvailability(admin, pageIds),
   ]);
   const ratingByExpert = new Map(
     (profilesResult.data ?? []).map((p) => [p.expert_id, p.rating])
@@ -431,6 +436,9 @@ export default async function TenantExpertsPage({
       n.expert_id,
       (noteCountByExpert.get(n.expert_id) ?? 0) + 1
     );
+  }
+  for (const p of profilesResult.data ?? []) {
+    if (p.memo?.trim()) noteCountByExpert.set(p.expert_id, (noteCountByExpert.get(p.expert_id) ?? 0) + 1);
   }
   // 섭외분야 셀용 — 전문가별 선택된 분야 id (recruitAssignments는 자사분만, RLS)
   const recruitIdsByExpert = new Map<string, string[]>();
@@ -896,7 +904,12 @@ export default async function TenantExpertsPage({
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
                             {/* 이력서 · AI 이력 요약 · 자격메모 이력 (기획 승인 2026-11-07 — 1단계) */}
-                            <ExpertInsightButtons expertId={expert.id} expertName={expert.name} canWriteMemo={canManageTags} />
+                            <ExpertInsightButtons
+                              expertId={expert.id}
+                              expertName={expert.name}
+                              canWriteMemo={canManageTags}
+                              resume={resumeByExpert.get(expert.id) ?? NO_RESUME}
+                            />
                           </TableCell>
                           <TableCell>
                             <Badge variant={status.variant}>{status.label}</Badge>

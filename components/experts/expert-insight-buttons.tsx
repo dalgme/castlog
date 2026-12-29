@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { FileText, History, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ExternalLink, FileText, History, RefreshCw, Sparkles, Trash2, UserRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -15,21 +15,32 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { formatKrMobile } from "@/lib/auth/phone";
 import type { ResumeSummaryView } from "@/lib/ai/resume-summary";
+import type { ResumeAvailability } from "@/lib/experts/resume-availability";
 
 import {
   addQualificationMemo,
   deleteQualificationMemo,
+  getExpertProfileView,
   getExpertResumeInfo,
   getResumeSummary,
   listQualificationMemos,
+  type ExpertProfileView,
   type QualificationMemoRow,
 } from "@/app/(dashboard)/[tenantSlug]/experts/insight-actions";
 
 /**
- * 전문가 인사이트 버튼 세 개 (기획 승인 2026-11-07 — 1단계, 08·09번):
- * 이력서 보기 · AI 이력 요약 · 자격메모 이력. 전문가 목록·섭외 후보 검색·섭외후보 등록·
+ * 전문가 인사이트 버튼 (기획 승인 2026-11-07 — 1단계, 08·09번):
+ * 이력서 보기 · (프로필) · AI 이력 요약 · 자격메모 이력. 전문가 목록·섭외 후보 검색·섭외후보 등록·
  * (2단계) 리스트 작성에서 같은 부품을 쓴다. 표 행 안에서 쓰므로 클릭 전파를 막는다.
+ *
+ * 노출 규칙 (기획 지시 2026-12-29 — resume 판정이 넘어온 경우):
+ *  - 이력서 파일(doc) 있음 → '이력서'가 파일 미리보기를 연다
+ *  - 파일 없음 · 프로필 이력(text) 있음 → '이력서'가 프로필 이력 창을 연다 (보유자료 일괄등록 전문가)
+ *  - 둘 다 있음 → '프로필' 버튼이 따로 보인다
+ *  - 둘 다 없음 → '이력서'·'AI 요약' 버튼을 노출하지 않는다 (눌러도 "없습니다"만 뜨는 버튼 금지, §14-7)
+ *  resume을 안 넘긴 호출자는 종전처럼 버튼을 보이고 클릭 때 판정한다.
  */
 export function ExpertInsightButtons({
   expertId,
@@ -37,6 +48,7 @@ export function ExpertInsightButtons({
   projectId = null,
   positionId = null,
   canWriteMemo = true,
+  resume = null,
   size = "xs",
   className,
 }: {
@@ -46,6 +58,8 @@ export function ExpertInsightButtons({
   projectId?: string | null;
   positionId?: string | null;
   canWriteMemo?: boolean;
+  /** 이력서 파일·프로필 이력 유무 — 서버(목록 로더)가 판정해 넘긴다. null이면 클릭 때 판정 */
+  resume?: ResumeAvailability | null;
   size?: "xs" | "sm";
   className?: string;
 }) {
@@ -56,6 +70,12 @@ export function ExpertInsightButtons({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [memoOpen, setMemoOpen] = useState(false);
   const [noResumeOpen, setNoResumeOpen] = useState(false);
+  const [profileMode, setProfileMode] = useState<"resume" | "profile" | null>(null);
+
+  const known = resume !== null;
+  const showResume = !known || resume.doc || resume.text;
+  const showProfile = known && resume.doc && resume.text;
+  const showSummary = showResume;
 
   const btn = cn(
     "inline-flex items-center gap-1 rounded-md border bg-background font-medium hover:bg-secondary disabled:opacity-50",
@@ -65,32 +85,74 @@ export function ExpertInsightButtons({
 
   function openResume(e: React.MouseEvent) {
     e.stopPropagation();
+    // 파일이 없고 프로필 이력만 있는 걸 이미 알면 서버에 묻지 않고 바로 연다
+    if (known && !resume.doc && resume.text) {
+      setProfileMode("resume");
+      return;
+    }
     startTransition(async () => {
       const r = await getExpertResumeInfo(expertId);
       if (!r.ok) {
         toast({ variant: "destructive", description: r.error });
         return;
       }
-      if (!r.documentId) {
-        // 토스트는 놓치기 쉽다 — 대화상자로 분명히 알린다 (렛츠 보고 2026-12-26)
-        setNoResumeOpen(true);
+      if (r.documentId) {
+        window.open(`/${tenantSlug}/experts/documents/${r.documentId}/preview`, "_blank", "noopener");
         return;
       }
-      window.open(`/${tenantSlug}/experts/documents/${r.documentId}/preview`, "_blank", "noopener");
+      if (r.hasProfileText) {
+        setProfileMode("resume");
+        return;
+      }
+      // 토스트는 놓치기 쉽다 — 대화상자로 분명히 알린다 (렛츠 보고 2026-12-26)
+      setNoResumeOpen(true);
     });
   }
 
   return (
     <span className={cn("inline-flex flex-wrap items-center gap-1", className)} onClick={(e) => e.stopPropagation()}>
-      <button type="button" className={btn} disabled={pending} onClick={openResume} title="이력서를 새 창에서 봅니다 (열람 기록이 남습니다)">
-        <FileText className={cn(icon, "text-brand")} aria-hidden /> 이력서
-      </button>
-      <button type="button" className={btn} onClick={(e) => { e.stopPropagation(); setSummaryOpen(true); }} title="업로드된 이력서를 AI가 요약한 참고 정보 — 판단은 사람이 합니다">
-        <Sparkles className={cn(icon, "text-violet-600")} aria-hidden /> AI 요약
-      </button>
+      {showResume && (
+        <button
+          type="button"
+          className={btn}
+          disabled={pending}
+          onClick={openResume}
+          title={
+            known && !resume.doc
+              ? "프로필에 등록된 이력을 봅니다 (이력서 파일이 올라오면 그 파일을 엽니다)"
+              : "이력서를 새 창에서 봅니다 (열람 기록이 남습니다)"
+          }
+        >
+          <FileText className={cn(icon, "text-brand")} aria-hidden /> 이력서
+        </button>
+      )}
+      {showProfile && (
+        <button
+          type="button"
+          className={btn}
+          onClick={(e) => { e.stopPropagation(); setProfileMode("profile"); }}
+          title="프로필(소속·학위·강의분야·이력)을 봅니다 — 이력서 파일과 별도"
+        >
+          <UserRound className={cn(icon, "text-emerald-700")} aria-hidden /> 프로필
+        </button>
+      )}
+      {showSummary && (
+        <button type="button" className={btn} onClick={(e) => { e.stopPropagation(); setSummaryOpen(true); }} title="이력서(파일 또는 프로필 이력)를 AI가 요약한 참고 정보 — 판단은 사람이 합니다">
+          <Sparkles className={cn(icon, "text-violet-600")} aria-hidden /> AI 요약
+        </button>
+      )}
       <button type="button" className={btn} onClick={(e) => { e.stopPropagation(); setMemoOpen(true); }} title="여러 프로젝트에서 이 전문가에게 남긴 자격메모를 모아 봅니다">
         <History className={cn(icon, "text-amber-700")} aria-hidden /> 자격메모
       </button>
+      {profileMode && (
+        <ExpertProfileDialog
+          expertId={expertId}
+          expertName={expertName}
+          mode={profileMode}
+          tenantSlug={tenantSlug}
+          onClose={() => setProfileMode(null)}
+        />
+      )}
       {noResumeOpen && (
         <Dialog open onOpenChange={(v) => { if (!v) setNoResumeOpen(false); }}>
           <DialogContent className="sm:max-w-sm" onClick={(e) => e.stopPropagation()}>
@@ -125,7 +187,101 @@ export function ExpertInsightButtons({
   );
 }
 
-const SOURCE_LABEL: Record<string, string> = { pdf: "PDF", image: "이미지", docx: "DOCX", hwp: "HWP", hwpx: "HWPX" };
+const SOURCE_LABEL: Record<string, string> = { pdf: "PDF", image: "이미지", docx: "DOCX", hwp: "HWP", hwpx: "HWPX", profile: "프로필 텍스트" };
+
+/**
+ * 프로필 이력 창 — mode "resume"는 파일 이력서가 없는 전문가의 '이력서' 버튼이,
+ * "profile"은 파일도 있는 전문가의 '프로필' 버튼이 연다. 내용은 같다(공개 프로필 + 프로필 이력).
+ */
+function ExpertProfileDialog({
+  expertId, expertName, mode, tenantSlug, onClose,
+}: {
+  expertId: string; expertName: string; mode: "resume" | "profile"; tenantSlug: string; onClose: () => void;
+}) {
+  const [view, setView] = useState<ExpertProfileView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  useEffect(() => {
+    startTransition(async () => {
+      const r = await getExpertProfileView(expertId);
+      if (!r.ok) setError(r.error);
+      else setView(r.view);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expertId]);
+
+  const meta: { label: string; value: string | null }[] = view
+    ? [
+        { label: "소속 · 직위", value: [view.organization, view.jobTitle].filter(Boolean).join(" · ") || null },
+        { label: "출생연도", value: view.birthYear !== null ? `${view.birthYear}년생` : null },
+        { label: "지역", value: view.region },
+        { label: "전문분야", value: view.specialty ? `${view.specialty}${view.careerYears ? ` · 경력 ${view.careerYears}년` : ""}` : null },
+        { label: "최종학위 · 자격증", value: view.degreeCertifications },
+        { label: "강의분야", value: view.expertise.length > 0 ? view.expertise.join(" · ") : null },
+        { label: "연락처", value: [view.phone ? formatKrMobile(view.phone) : null, view.email].filter(Boolean).join(" · ") || null },
+      ].filter((m) => m.value)
+    : [];
+
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="flex max-h-[88vh] flex-col overflow-hidden sm:max-w-2xl" onClick={(e) => e.stopPropagation()}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            {mode === "resume" ? <FileText className="h-4 w-4 text-brand" aria-hidden /> : <UserRound className="h-4 w-4 text-emerald-700" aria-hidden />}
+            {mode === "resume" ? "이력서" : "프로필"} — {expertName}
+          </DialogTitle>
+          <DialogDescription>
+            {mode === "resume"
+              ? "이력서 파일이 아직 없어 프로필에 등록된 이력(보유자료 일괄등록 · 전문가 포털 프로필)을 보여 줍니다. 파일이 올라오면 ‘이력서’ 버튼이 그 파일을 엽니다."
+              : "전문가 프로필의 소속·학위·강의분야와 프로필 이력입니다. 이력서 파일은 ‘이력서’ 버튼으로 엽니다."}
+          </DialogDescription>
+        </DialogHeader>
+        {pending && !view && !error && <p className="py-6 text-center text-sm text-muted-foreground">불러오는 중…</p>}
+        {error && <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">{error}</p>}
+        {view && (
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+            {meta.length > 0 && (
+              <dl className="grid gap-x-3 gap-y-1 rounded-lg border bg-secondary/30 p-3 text-sm sm:grid-cols-[8rem_1fr]">
+                {meta.map((m) => (
+                  <div key={m.label} className="contents">
+                    <dt className="text-xs font-semibold text-muted-foreground sm:pt-0.5">{m.label}</dt>
+                    <dd className="break-words">{m.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {view.bio ? (
+              <section>
+                <p className="mb-1 text-xs font-semibold text-muted-foreground">이력</p>
+                <div className="whitespace-pre-wrap rounded-lg border p-3 text-sm leading-relaxed text-[#33405A]">{view.bio}</div>
+              </section>
+            ) : (
+              <p className="text-sm text-muted-foreground">프로필에 적힌 이력이 없습니다.</p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+              <span className="text-muted-foreground">섭외 목적의 공개 프로필입니다. 평가·메모·서류는 각 버튼과 상세 화면에서 봅니다.</span>
+              <span className="flex items-center gap-1.5">
+                {view.resumeDocumentId && (
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" asChild>
+                    <a href={`/${tenantSlug}/experts/documents/${view.resumeDocumentId}/preview`} target="_blank" rel="noopener">
+                      <FileText className="mr-1 h-3 w-3" aria-hidden /> 이력서 파일 열기
+                    </a>
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" asChild>
+                  <a href={`/${tenantSlug}/experts/${view.id}`} target="_blank" rel="noopener">
+                    전문가 상세 <ExternalLink className="ml-1 h-3 w-3" aria-hidden />
+                  </a>
+                </Button>
+              </span>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function ResumeSummaryDialog({ expertId, expertName, onClose }: { expertId: string; expertName: string; onClose: () => void }) {
   const [view, setView] = useState<ResumeSummaryView | null>(null);
@@ -151,11 +307,11 @@ function ResumeSummaryDialog({ expertId, expertName, onClose }: { expertId: stri
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
         <DialogHeader>
           <DialogTitle>AI 이력 요약 — {expertName}</DialogTitle>
-          <DialogDescription>업로드된 이력서를 AI가 다섯 항목으로 요약한 참고 정보입니다. 섭외 여부·비용 판단은 사람이 합니다.</DialogDescription>
+          <DialogDescription>이력서 파일(없으면 프로필에 적힌 이력)을 AI가 다섯 항목으로 요약한 참고 정보입니다. 섭외 여부·비용 판단은 사람이 합니다.</DialogDescription>
         </DialogHeader>
-        {pending && !view && <p className="py-6 text-center text-sm text-muted-foreground">이력서를 읽고 요약하는 중… (처음이면 10~20초 걸릴 수 있습니다)</p>}
+        {pending && !view && <p className="py-6 text-center text-sm text-muted-foreground">이력을 읽고 요약하는 중… (처음이면 10~20초 걸릴 수 있습니다)</p>}
         {error && <p className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">{error}</p>}
-        {view?.status === "no_resume" && <p className="py-4 text-sm text-muted-foreground">등록된 이력서가 없어 요약할 수 없습니다. 전문가가 포털에서 이력서를 올리거나, 보유 파일을 대리 업로드하면 만들어집니다.</p>}
+        {view?.status === "no_resume" && <p className="py-4 text-sm text-muted-foreground">이력서 파일도 프로필 이력도 없어 요약할 수 없습니다. 전문가가 포털에서 이력서를 올리거나, 보유 파일을 대리 업로드하거나, 보유자료 일괄등록으로 이력을 넣으면 만들어집니다.</p>}
         {view?.status === "not_ready" && <p className="py-4 text-sm text-muted-foreground">AI 이력 요약 저장소가 아직 열리지 않았습니다 (마이그레이션 0012 적용 전).</p>}
         {view?.status === "ai_disabled" && <p className="py-4 text-sm text-muted-foreground">AI가 설정되지 않아 요약을 만들 수 없습니다 (ANTHROPIC_API_KEY 미설정). 이력서 원문은 ‘이력서’ 버튼으로 볼 수 있습니다.</p>}
         {(view?.status === "unsupported" || view?.status === "failed") && (
@@ -197,7 +353,7 @@ function ResumeSummaryDialog({ expertId, expertName, onClose }: { expertId: stri
                 <RefreshCw className="mr-1 h-3 w-3" aria-hidden /> 다시 요약
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground">AI가 요약한 참고 정보입니다. 원문과 다를 수 있으니 중요한 사실은 ‘이력서’ 원문으로 확인하세요.</p>
+            <p className="text-[11px] text-muted-foreground">AI가 요약한 참고 정보입니다. 원문과 다를 수 있으니 중요한 사실은 ‘이력서’ 원문으로 확인하세요.{view.sourceKind === "profile" ? " 이 요약의 원문은 프로필 이력(텍스트)이며, 이력이 바뀌면 다음 열람 때 다시 만들어집니다." : ""}</p>
           </div>
         )}
       </DialogContent>

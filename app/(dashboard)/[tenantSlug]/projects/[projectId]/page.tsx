@@ -76,6 +76,7 @@ import { CreateStepsButton } from "./create-steps-button";
 import { AttachEngagementsDialog } from "./attach-engagements-dialog";
 import type { SlotRow } from "./slot-table";
 import { expertMetaLabel } from "@/lib/experts/meta-label";
+import { loadResumeAvailability, NO_RESUME } from "@/lib/experts/resume-availability";
 import { ProjectCalendar } from "./project-calendar";
 import { loadSlotDates, scheduleFromRow } from "@/lib/integrations/slot-schedule";
 import { BudgetPanel } from "./budget-panel";
@@ -679,6 +680,8 @@ export default async function ProjectDetailPage({
   }
   const expertNameById = new Map(positionExperts.map((e) => [e.id, e.name]));
   const expertMetaById = new Map(positionExperts.map((e) => [e.id, expertMetaLabel(e)]));
+  // 이력서 파일·프로필 이력 유무 — 후보 행의 이력서/프로필 버튼 노출 판정 (기획 지시 2026-12-29)
+  const resumeByExpert = await loadResumeAvailability(createAdminClient(), positionExpertIds);
   // 세션 안내문자 — 템플릿(테넌트 공용) + 세션별 발송 내역
   const [{ data: noticeTemplateRows }, { data: noticeRows }] = modules.experts
     ? await Promise.all([
@@ -892,6 +895,7 @@ export default async function ProjectDetailPage({
           : null,
         assignedExpertId: p.assigned_expert_id ?? null,
         expertMetaLabel: expertMetaById.get((p.expert_id ?? p.assigned_expert_id) ?? "") ?? null,
+        resume: resumeByExpert.get((p.expert_id ?? p.assigned_expert_id) ?? "") ?? NO_RESUME,
       })),
     notice: {
       // 안내문자 대상 = 이 세션에 섭외가 확정된 전문가 (요청중·미섭외 제외)

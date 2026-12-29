@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import { practiceFromUser } from "@/lib/auth/tenant";
 import { explainActionError } from "@/lib/ux/action-errors";
@@ -14,21 +15,109 @@ import { findActiveResume, getOrGenerateResumeSummary, type ResumeSummaryView } 
  * 전문가 인사이트 액션 (기획 승인 2026-11-07 — 1단계): 이력서 보기 · AI 이력 요약 · 자격메모 이력.
  * 전문가 목록·섭외 후보 검색·섭외후보 등록·(2단계) 리스트 작성이 같은 액션을 쓴다.
  * 이력서 열람은 RLS(0012 개정)가 판정하고 열람 로그는 기존 서명 URL 경로(issueDocumentViewUrl)가 남긴다.
+ *
+ * 개정 2026-12-29 — 이력서 파일이 없는 전문가(보유자료 일괄등록 등)는 프로필 이력(bio) 텍스트를
+ * '이력서'로 보여 준다. 파일과 프로필이 둘 다 있으면 '프로필' 버튼이 따로 열린다 (getExpertProfileView).
  */
 
 const NOT_READY = "이 기능은 아직 열리지 않았습니다 (상태 미충족 — 데이터베이스 마이그레이션 0012 적용 전). 관리자에게 적용을 요청해 주세요.";
 
 export type ResumeInfoResult =
-  | { ok: true; documentId: string | null; fileName: string | null }
+  | { ok: true; documentId: string | null; fileName: string | null; hasProfileText: boolean }
   | { ok: false; error: string };
 
-/** 활성 이력서 유무·문서 id — '이력서 보기' 버튼이 미리보기 창을 열 때 쓴다 */
+/** 활성 이력서 유무·문서 id — '이력서 보기' 버튼이 미리보기 창을 열 때 쓴다. 파일이 없으면 프로필 이력 유무도 */
 export async function getExpertResumeInfo(expertId: string): Promise<ResumeInfoResult> {
   const gate = await requireTenantStaff();
   if (!gate.ok) return gate;
   if (!z.string().uuid().safeParse(expertId).success) return { ok: false, error: "전문가를 확인하세요." };
   const resume = await findActiveResume(expertId);
-  return { ok: true, documentId: resume?.documentId ?? null, fileName: resume?.fileName ?? null };
+  let hasProfileText = false;
+  if (!resume) {
+    const { data } = await createAdminClient().from("experts").select("bio").eq("id", expertId).maybeSingle();
+    hasProfileText = Boolean(data?.bio?.trim());
+  }
+  return { ok: true, documentId: resume?.documentId ?? null, fileName: resume?.fileName ?? null, hasProfileText };
+}
+
+export type ExpertProfileView = {
+  id: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  organization: string | null;
+  jobTitle: string | null;
+  birthYear: number | null;
+  region: string | null;
+  specialty: string | null;
+  careerYears: number | null;
+  degreeCertifications: string | null;
+  /** 강의분야(전역 마스터) + 기타 */
+  expertise: string[];
+  /** 프로필 이력 — 보유자료 일괄등록의 '간략 이력 + 이력(상세)' 또는 전문가 포털 소개글 */
+  bio: string | null;
+  /** 활성 이력서 파일이 있으면 그 문서 id — 프로필 창에서 파일도 열 수 있게 */
+  resumeDocumentId: string | null;
+  resumeFileName: string | null;
+};
+
+export type ExpertProfileResult = { ok: true; view: ExpertProfileView } | { ok: false; error: string };
+
+/**
+ * 프로필 보기 — 섭외에 필요한 공개 정보(§4 전면 공개: 프로필·연락처·강의분야)와 프로필 이력.
+ * 비밀정보(주민번호·계좌·서류·평가·메모)는 넣지 않는다. 전 테넌트 공개 풀이라 admin으로 공개 컬럼만 읽는다.
+ */
+export async function getExpertProfileView(expertId: string): Promise<ExpertProfileResult> {
+  const gate = await requireTenantStaff();
+  if (!gate.ok) return gate;
+  if (!z.string().uuid().safeParse(expertId).success) return { ok: false, error: "전문가를 확인하세요." };
+  const admin = createAdminClient();
+  const COLUMNS = "id, name, phone, email, organization, job_title, region, specialty, career_years, degree_certifications, expertise_other, bio";
+  let expert:
+    | {
+        id: string; name: string; phone: string | null; email: string | null; organization: string | null; job_title: string | null;
+        region: string | null; specialty: string | null; career_years: number | null; degree_certifications: string | null;
+        expertise_other: string | null; bio: string | null; birth_year?: number | null;
+      }
+    | null = null;
+  const full = await admin.from("experts").select(`${COLUMNS}, birth_year`).eq("id", expertId).maybeSingle();
+  if (!full.error) expert = full.data;
+  else if (full.error.code === "42703") {
+    // 출생연도 컬럼(0016) 미적용 DB — 없이 다시 읽는다 (§14-10)
+    const basic = await admin.from("experts").select(COLUMNS).eq("id", expertId).maybeSingle();
+    expert = basic.data;
+  }
+  if (!expert) return { ok: false, error: "전문가를 찾을 수 없습니다 (상태 미충족 — 삭제되었거나 이용 중지된 전문가). 목록을 새로 고쳐 주세요." };
+
+  const [{ data: fieldRows }, resume] = await Promise.all([
+    admin.from("expert_expertise_fields").select("expertise_fields (name)").eq("expert_id", expertId),
+    findActiveResume(expertId),
+  ]);
+  const expertise = (fieldRows ?? [])
+    .map((r) => (r.expertise_fields as { name: string } | null)?.name)
+    .filter((n): n is string => Boolean(n));
+  if (expert.expertise_other) expertise.push(`기타: ${expert.expertise_other}`);
+
+  return {
+    ok: true,
+    view: {
+      id: expert.id,
+      name: expert.name,
+      phone: expert.phone,
+      email: expert.email,
+      organization: expert.organization,
+      jobTitle: expert.job_title,
+      birthYear: expert.birth_year ?? null,
+      region: expert.region,
+      specialty: expert.specialty,
+      careerYears: expert.career_years,
+      degreeCertifications: expert.degree_certifications,
+      expertise,
+      bio: expert.bio?.trim() ? expert.bio : null,
+      resumeDocumentId: resume?.documentId ?? null,
+      resumeFileName: resume?.fileName ?? null,
+    },
+  };
 }
 
 export type ResumeSummaryResult = { ok: true; view: ResumeSummaryView } | { ok: false; error: string };
