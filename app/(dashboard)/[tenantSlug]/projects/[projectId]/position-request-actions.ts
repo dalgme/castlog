@@ -20,6 +20,7 @@ import {
   describeSlotPlanState,
   evaluatePlanGate,
 } from "@/lib/integrations/engagement-plans";
+import { loadResumeAvailability, NO_RESUME, type ResumeAvailability } from "@/lib/experts/resume-availability";
 
 /**
  * 섭외 요청 팝업이 열릴 때 필요한 것을 한 번에 가져온다.
@@ -104,7 +105,10 @@ export type SlotPickerExpert = {
   rating: number | null;
   avgScore: string | null;
   tag: string | null;
+  /** 메모 건수 — 스레드 메모 + 등록 메모(있으면 1) */
   noteCount: number;
+  /** 이력서 파일·프로필 이력 유무 — 이력서/프로필 버튼 노출 판정 (2026-12-29) */
+  resume: ResumeAvailability;
   linkStatus: "active" | "pending" | "revoked" | "none";
   /** 자사 기준 일정 겹침 건수 (연결 전문가만 계산됨) */
   conflictCount: number;
@@ -238,7 +242,7 @@ export async function loadSlotPickerData(
     // RLS가 자사분으로 좁힌다 — 풀 id 목록을 쿼리스트링에 싣지 않는다(URL 한도)
     supabase.from("expert_tenant_links").select("expert_id, status"),
     supabase.from("expert_tenant_tags").select("expert_id, tag"),
-    supabase.from("expert_tenant_profiles").select("expert_id, rating"),
+    supabase.from("expert_tenant_profiles").select("expert_id, rating, memo"),
     supabase.from("expert_tenant_notes").select("expert_id"),
     supabase.from("expert_evaluations").select("expert_id, score"),
     admin.from("expert_expertise_fields").select("expert_id, field_id"),
@@ -264,6 +268,10 @@ export async function loadSlotPickerData(
       n.expert_id,
       (noteCountByExpert.get(n.expert_id) ?? 0) + 1
     );
+  }
+  // 등록 메모(관리 화면·보유자료 일괄등록)도 1건으로 (2026-12-29)
+  for (const p of profiles ?? []) {
+    if (p.memo?.trim()) noteCountByExpert.set(p.expert_id, (noteCountByExpert.get(p.expert_id) ?? 0) + 1);
   }
   const scoreByExpert = new Map<string, { sum: number; count: number }>();
   for (const row of evals ?? []) {
@@ -307,6 +315,9 @@ export async function loadSlotPickerData(
     ? poolRows.filter((e) => linkByExpert.has(e.id))
     : poolRows;
 
+  // 이력서 파일·프로필 이력 유무 — 버튼 노출 판정 (기획 지시 2026-12-29). 존재 여부만 읽는다
+  const resumeByExpert = await loadResumeAvailability(admin, visible.map((e) => e.id));
+
   const timeLabel =
     context.startsTime && context.endsTime
       ? ` ${context.startsTime.slice(0, 5)}~${context.endsTime.slice(0, 5)}`
@@ -339,6 +350,7 @@ export async function loadSlotPickerData(
       })(),
       tag: tagByExpert.get(e.id) ?? null,
       noteCount: noteCountByExpert.get(e.id) ?? 0,
+      resume: resumeByExpert.get(e.id) ?? NO_RESUME,
       linkStatus:
         (linkByExpert.get(e.id) as "active" | "pending" | "revoked" | undefined) ??
         "none",

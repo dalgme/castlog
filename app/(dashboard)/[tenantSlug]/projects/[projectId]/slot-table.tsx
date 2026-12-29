@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ENGAGEMENT_ROLE_TYPES } from "@/lib/integrations/engagement-roles";
+import type { ResumeAvailability } from "@/lib/experts/resume-availability";
 import { PositionRequestDialog } from "./position-request-dialog";
 import { POSITION_STATUS_LABELS } from "@/lib/integrations/slot-codes";
 import {
@@ -78,6 +79,8 @@ export type SlotPositionRow = {
   assignedExpertId: string | null;
   /** 붙은 전문가의 소속 · 직위 · 출생연도 한 줄 (기획 지시 2026-11-08) — 없으면 null */
   expertMetaLabel?: string | null;
+  /** 이력서 파일·프로필 이력 유무 — 이력서/프로필 버튼 노출 판정 (2026-12-29). 없으면 클릭 때 판정 */
+  resume?: ResumeAvailability | null;
 };
 
 // expertMetaLabel은 lib/experts/meta-label.ts로 옮겼다 — 서버 컴포넌트(page.tsx)가 이 'use client'

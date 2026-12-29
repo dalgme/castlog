@@ -348,12 +348,14 @@ export type Database = {
         Row: {
           id: string
           expert_id: string
-          document_id: string
+          /** null = 프로필 이력(experts.bio) 요약 (2026-12-29) */
+          document_id: string | null
           status: string
           summary: string | null
           model: string | null
           prompt_version: string | null
           source_kind: string | null
+          source_hash: string | null
           error_note: string | null
           generated_at: string
           created_at: string
@@ -361,12 +363,13 @@ export type Database = {
         Insert: {
           id?: string
           expert_id: string
-          document_id: string
+          document_id?: string | null
           status: string
           summary?: string | null
           model?: string | null
           prompt_version?: string | null
           source_kind?: string | null
+          source_hash?: string | null
           error_note?: string | null
           generated_at?: string
           created_at?: string
@@ -374,12 +377,13 @@ export type Database = {
         Update: {
           id?: string
           expert_id?: string
-          document_id?: string
+          document_id?: string | null
           status?: string
           summary?: string | null
           model?: string | null
           prompt_version?: string | null
           source_kind?: string | null
+          source_hash?: string | null
           error_note?: string | null
           generated_at?: string
           created_at?: string

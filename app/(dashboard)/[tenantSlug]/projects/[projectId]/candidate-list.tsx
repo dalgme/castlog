@@ -225,6 +225,7 @@ export function CandidateList({
                   projectId={projectId}
                   positionId={p.id}
                   canWriteMemo={canManage}
+                  resume={p.resume ?? null}
                 />
               )}
               <span

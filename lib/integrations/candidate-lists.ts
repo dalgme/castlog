@@ -4,7 +4,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isMissingTableError } from "@/lib/supabase/errors";
+import { loadResumeAvailability, NO_RESUME } from "@/lib/experts/resume-availability";
 import { computeFeeTotal, formatFeeTotal } from "@/lib/sessions/fees";
 import { describeSchedule } from "@/lib/sessions/schedule";
 import { roleTypeLabel } from "@/lib/integrations/engagement-roles";
@@ -68,7 +70,7 @@ export async function buildCandidateDraft(supabase: Db, projectId: string): Prom
   ]);
   const live = (positions ?? []).filter((p) => p.expert_id ?? p.assigned_expert_id);
   const expertIds = Array.from(new Set(live.map((p) => (p.expert_id ?? p.assigned_expert_id) as string)));
-  const [{ data: experts }, memosRes] = await Promise.all([
+  const [{ data: experts }, memosRes, resumeByExpert] = await Promise.all([
     expertIds.length > 0
       ? supabase.from("experts").select("id, name").in("id", expertIds)
       : Promise.resolve({ data: [] as { id: string; name: string }[] }),
@@ -80,6 +82,8 @@ export async function buildCandidateDraft(supabase: Db, projectId: string): Prom
           .in("expert_id", expertIds)
           .order("created_at", { ascending: false })
       : Promise.resolve({ data: [] as { id: string; expert_id: string; body: string; created_by: string | null; created_at: string }[], error: null }),
+    // 이력서 파일·프로필 이력 유무 — 후보 행의 이력서/프로필 버튼 노출 판정 (기획 지시 2026-12-29)
+    loadResumeAvailability(createAdminClient(), expertIds),
   ]);
   const memoRows = memosRes.error && isMissingTableError(memosRes.error) ? [] : memosRes.data ?? [];
   const authorIds = Array.from(new Set(memoRows.map((m) => m.created_by).filter((v): v is string => Boolean(v))));
@@ -125,6 +129,7 @@ export async function buildCandidateDraft(supabase: Db, projectId: string): Prom
           totalFeeMax: total?.max ?? p.expected_fee_max ?? p.expected_fee ?? null,
           feeText,
           memos: memosByExpert.get(expertId) ?? [],
+          resume: resumeByExpert.get(expertId) ?? NO_RESUME,
         };
       });
     return { slotId: s.id, sessionLabel, sessionName: s.session_name, roleLabel, requiredCount: s.required_count, entries };

@@ -468,7 +468,7 @@ export function PositionRequestDialog({
                         {e.noteCount > 0 ? `${e.noteCount}건` : "-"}
                       </TableCell>
                       <TableCell className="whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                        <ExpertInsightButtons expertId={e.id} expertName={e.name} />
+                        <ExpertInsightButtons expertId={e.id} expertName={e.name} resume={e.resume} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
                         <Badge variant={status.variant}>{status.label}</Badge>

@@ -186,7 +186,7 @@ export function CandidateListTab({
                         </div>
                         <p className="font-semibold">{e.expertName}</p>
                         <p className="text-xs text-muted-foreground">{e.feeText ? `의뢰비용 ${e.feeText}` : "의뢰비용 미정"}</p>
-                        <ExpertInsightButtons expertId={e.expertId} expertName={e.expertName} projectId={projectId} positionId={e.positionId} canWriteMemo={canRequest} />
+                        <ExpertInsightButtons expertId={e.expertId} expertName={e.expertName} projectId={projectId} positionId={e.positionId} canWriteMemo={canRequest} resume={e.resume} />
                       </div>
                       <MemoEditor
                         expertId={e.expertId}

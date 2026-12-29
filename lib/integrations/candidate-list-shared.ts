@@ -1,3 +1,5 @@
+import type { ResumeAvailability } from "@/lib/experts/resume-availability";
+
 /**
  * 섭외 후보 리스트 — 서버·클라이언트 공용 상수와 타입 (기획 승인 2026-11-07 — 2단계).
  * 조회·저장 로직은 lib/integrations/candidate-lists.ts(server-only)에 있다.
@@ -31,6 +33,8 @@ export type CandidateDraftEntry = {
   feeText: string | null;
   /** 이 프로젝트에서 남긴 자격메모 (최신순) */
   memos: { id: string; body: string; authorName: string | null; createdAt: string }[];
+  /** 이력서 파일·프로필 이력 유무 — 이력서/프로필 버튼 노출 판정 (2026-12-29) */
+  resume: ResumeAvailability;
 };
 
 export type CandidateDraftSlot = {

@@ -147,10 +147,14 @@ export type ExpertNoteRow = {
   createdAt: string;
 };
 
-/** 전문가 메모 스레드 조회 (자사분만 — RLS) */
+/**
+ * 전문가 메모 스레드 조회 (자사분만 — RLS).
+ * 개정 2026-12-29 — 전문가 관리 화면·보유자료 일괄등록이 적는 **등록 메모**(expert_tenant_profiles.memo)도
+ * 함께 돌려준다. 스레드(expert_tenant_notes)만 보이면 일괄등록으로 들어온 메모가 어디에도 안 보였다.
+ */
 export async function getExpertNotes(
   expertId: string
-): Promise<{ ok: true; rows: ExpertNoteRow[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; rows: ExpertNoteRow[]; profileMemo: string | null } | { ok: false; error: string }> {
   const g = await gate();
   if (!g.ok) return g;
   if (!z.string().uuid().safeParse(expertId).success) {
@@ -158,12 +162,15 @@ export async function getExpertNotes(
   }
 
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("expert_tenant_notes")
-    .select("id, body, created_at, users (name)")
-    .eq("expert_id", expertId)
-    .order("created_at", { ascending: true })
-    .limit(200);
+  const [{ data, error }, profileRes] = await Promise.all([
+    supabase
+      .from("expert_tenant_notes")
+      .select("id, body, created_at, users (name)")
+      .eq("expert_id", expertId)
+      .order("created_at", { ascending: true })
+      .limit(200),
+    supabase.from("expert_tenant_profiles").select("memo").eq("expert_id", expertId).maybeSingle(),
+  ]);
   if (error) {
     return { ok: false, error: "메모를 불러오지 못했습니다. 마이그레이션 미적용일 수 있습니다." };
   }
@@ -175,6 +182,7 @@ export async function getExpertNotes(
       authorName: r.users?.name ?? "(직원)",
       createdAt: r.created_at,
     })),
+    profileMemo: profileRes.data?.memo?.trim() ? profileRes.data.memo : null,
   };
 }
 

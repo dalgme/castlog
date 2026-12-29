@@ -144,7 +144,7 @@ export async function loadExpertExportRows(): Promise<ExpertExportRow[]> {
     supabase.from("tenant_recruit_fields").select("id, name").eq("is_active", true),
     supabase.from("expert_tenant_recruit_fields").select("expert_id, field_id"),
     supabase.from("expert_tenant_tags").select("expert_id, tag, note"),
-    supabase.from("expert_tenant_profiles").select("expert_id, rating"),
+    supabase.from("expert_tenant_profiles").select("expert_id, rating, memo"),
     supabase.from("expert_evaluations").select("expert_id, score"),
     supabase.from("expert_tenant_notes").select("expert_id"),
   ]);
@@ -193,6 +193,10 @@ export async function loadExpertExportRows(): Promise<ExpertExportRow[]> {
       n.expert_id,
       (noteCountByExpert.get(n.expert_id) ?? 0) + 1
     );
+  }
+  // 등록 메모(관리 화면·보유자료 일괄등록)도 1건으로 — 화면 건수와 같게 (2026-12-29)
+  for (const p of profileRows ?? []) {
+    if (p.memo?.trim()) noteCountByExpert.set(p.expert_id, (noteCountByExpert.get(p.expert_id) ?? 0) + 1);
   }
 
   return pool.map((e) => {
