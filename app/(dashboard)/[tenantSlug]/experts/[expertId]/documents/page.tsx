@@ -5,13 +5,18 @@ import { requireRole } from "@/lib/auth/session";
 import { tenantIdFromUser } from "@/lib/auth/tenant";
 import { canExecTenant } from "@/lib/auth/exec-policy";
 import { requireModule } from "@/lib/modules/server";
-import { TenantResumeUpload } from "./resume-upload";
+import { TenantDocumentSlots, type DocumentSlotView, type SlotSource } from "./tenant-document-slots";
 import { createClient } from "@/lib/supabase/server";
 import { hasSupabaseEnv } from "@/lib/supabase/env";
 import {
   DOCUMENT_TYPE_LABELS,
   SENSITIVE_DOCUMENT_TYPES,
 } from "@/lib/experts/documents";
+import {
+  describeConversion,
+  isPdfConverterConfigured,
+  loadConversionStates,
+} from "@/lib/experts/pdf-conversion";
 import { PageHeader } from "@/components/layout/header";
 import { EmptyState } from "@/components/layout/empty-state";
 import { Badge } from "@/components/ui/badge";
@@ -42,8 +47,8 @@ export default async function TenantExpertDocumentsPage({
 }) {
   const user = await requireRole(["platform_admin", "org_admin", "manager", "staff"]);
   await requireModule("experts");
-  // 이력서 대리 등록 — 파일 일괄 등록과 같은 실행 권한(bulkImport, 회사 조정 반영). 서버 액션이 다시 검증한다
-  const canUploadResume = await canExecTenant("bulkImport", user);
+  // 이력서·프로필 등록·교체 — 파일 일괄 등록과 같은 실행 권한(bulkImport, 회사 조정 반영). 서버 액션이 다시 검증한다
+  const canUploadDocuments = await canExecTenant("bulkImport", user);
 
   if (!hasSupabaseEnv()) {
     return (
@@ -86,9 +91,33 @@ export default async function TenantExpertDocumentsPage({
 
   const docs = documents ?? [];
   const requestRows = requests ?? [];
-  // 이력서 대리 등록 패널의 상태 — 이력서는 자사 임직원 누구나 조회되므로(§4 개정) 있으면 여기 보인다
-  const activeResume = docs.find((d) => d.document_type === "resume") ?? null;
-  const resumeByUs = Boolean(activeResume && tenantId && activeResume.uploaded_by_tenant_id === tenantId);
+
+  // PDF 자동 변환 상태 (2026-12-30) — 컬럼 미적용 DB 에서는 빈 맵
+  const converterConfigured = isPdfConverterConfigured();
+  const conversionStates = await loadConversionStates(
+    supabase,
+    docs.map((d) => d.id)
+  );
+  const conversionOf = (docId: string) => describeConversion(conversionStates.get(docId), converterConfigured);
+
+  // 이력서·프로필 등록·교체 패널의 슬롯 — 둘 다 자사 임직원 누구나 조회되므로(§4 개정) 있으면 여기 보인다
+  const sourceOf = (uploadedBy: string | null): SlotSource =>
+    uploadedBy === null ? "expert" : tenantId && uploadedBy === tenantId ? "us" : "other";
+  const slots: DocumentSlotView[] = (["resume", "profile"] as const).map((type) => {
+    const current = docs.find((d) => d.document_type === type) ?? null;
+    return {
+      type,
+      current: current
+        ? {
+            id: current.id,
+            fileName: current.file_name,
+            createdAt: current.created_at,
+            source: sourceOf(current.uploaded_by_tenant_id),
+            conversion: conversionOf(current.id),
+          }
+        : null,
+    };
+  });
 
   // 자격증 사본에는 전문가가 작성한 정보(자격증명·발급일·발급기관)가 붙는다.
   // 마이그레이션 미적용 DB에서는 조용히 빈 맵 — 화면이 죽으면 안 된다.
@@ -135,17 +164,17 @@ export default async function TenantExpertDocumentsPage({
         }
       />
       <main className="space-y-5 p-5">
-        {/* 이력서 대리 등록 (렛츠 요청 2026-11-11) — 권한자에게만 패널, 아니면 한 줄 안내 */}
-        {canUploadResume ? (
-          <TenantResumeUpload
+        {/* 이력서·프로필 등록·교체 (렛츠 요청 2026-11-11 · 확장 2026-12-30) — 권한자에게만 패널, 아니면 한 줄 안내 */}
+        {canUploadDocuments ? (
+          <TenantDocumentSlots
             expertId={expert.id}
             expertName={expert.name}
-            hasResume={activeResume !== null}
-            resumeByUs={resumeByUs}
+            slots={slots}
+            converterConfigured={converterConfigured}
           />
         ) : (
           <p className="text-xs text-muted-foreground">
-            이력서 대리 등록은 ‘일괄 등록’ 실행 권한이 있는 직원이 이 화면에서 할 수 있습니다 (회사 권한 조정에 따름).
+            이력서·프로필 파일 등록·교체는 ‘일괄 등록’ 실행 권한이 있는 직원이 이 화면에서 할 수 있습니다 (회사 권한 조정에 따름).
           </p>
         )}
         {requestRows.length > 0 && (
@@ -204,7 +233,7 @@ export default async function TenantExpertDocumentsPage({
         {docs.length === 0 ? (
           <EmptyState
             title="열람 가능한 서류가 없습니다"
-            description="전문가가 서류를 등록하고 우리 회사에 열람을 허용하면 여기에 표시됩니다. 이력서는 위 '이력서 대리 등록'으로 회사가 직접 넣을 수도 있습니다."
+            description="전문가가 서류를 등록하고 우리 회사에 열람을 허용하면 여기에 표시됩니다. 이력서·프로필은 위 패널로 회사가 직접 넣을 수도 있습니다."
           />
         ) : (
           <Card>
@@ -237,6 +266,16 @@ export default async function TenantExpertDocumentsPage({
                         </TableCell>
                         <TableCell className="max-w-48">
                           <span className="block truncate">{doc.file_name}</span>
+                          {conversionOf(doc.id) && (
+                            <span
+                              className={`block text-xs ${
+                                conversionOf(doc.id)?.tone === "warn" ? "text-amber-700" : "text-muted-foreground"
+                              }`}
+                              title={conversionOf(doc.id)?.detail}
+                            >
+                              {conversionOf(doc.id)?.label}
+                            </span>
+                          )}
                           {certInfoByDocId.has(doc.id) && (
                             <span className="block text-xs text-muted-foreground">
                               {[

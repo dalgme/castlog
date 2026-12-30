@@ -348,6 +348,10 @@
   에 있으나 **그 폴더의 규칙은 캐스트로그 규칙이 아니다** (주민번호 정책이 반대).
 - **SMS 캐스트로그 계정 발송(b안)** → 구현 완료 상태로 보류. 제공 시작은
   PLATFORM_SMS_ACCESS_CODE(+ PLATFORM_SOLAPI_API_KEY/SECRET) 설정만으로 된다.
+- **서류 PDF 자동 변환 서비스(services/doc-converter)** → 구현 완료 상태로 보류. 국내 리전에
+  컨테이너를 올리고 DOC_CONVERTER_URL + DOC_CONVERTER_SECRET 설정만으로 제공이 시작된다
+  (미설정이면 한글·오피스 파일은 "PDF 변환 대기 — 변환 서비스 미설정"으로 남고 수동 PDF 교체는 항상 가능).
+  판정: docs/decisions/expert-document-replace-and-pdf.md
 - **AI 음성 업무보고/지시 (임원)** → 추후 작업. 보류 상태 유지.
 - **메일 발송 후속 확인·마무리 (2026-11-08 기록)** → docs/ops/email-ledger.md '후속 확인·마무리 목록'
   (M1 Resend 웹훅 설정 · M2 렛츠 개인 계정 실동작 · M3 서버리스 SMTP 아웃바운드 · M4 묶음 메일 버튼 ·

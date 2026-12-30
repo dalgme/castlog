@@ -5,17 +5,11 @@ import { readUploadFileName } from "@/lib/files/upload-name";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { hasSupabaseEnv } from "@/lib/supabase/env";
-import { roleFromUser, tenantIdFromUser } from "@/lib/auth/tenant";
-import { deniedExec } from "@/lib/monitoring/action-denials";
-import { canExecTenant } from "@/lib/auth/exec-policy";
-import { getTenantModules } from "@/lib/modules/server";
-import { isPracticeMode } from "@/lib/practice/server";
-import { scheduleResumeSummary } from "@/lib/ai/resume-summary";
 import {
-  EXPERT_DOCUMENT_BUCKET,
-  validateDocumentFile,
-} from "@/lib/experts/documents";
+  gateTenantDocumentUpload,
+  isLinkedExpert,
+  uploadTenantExpertDocument,
+} from "@/lib/experts/tenant-document-upload";
 import {
   classifyDocFileName,
   extractCodeCandidates,
@@ -36,40 +30,8 @@ import {
  * 타 기업에는 기존처럼 전문가의 열람 허용이 필요하다.
  */
 
-type Gate =
-  | { ok: true; tenantId: string; userId: string; role: string }
-  | { ok: false; error: string };
-
-async function gate(): Promise<Gate> {
-  if (!hasSupabaseEnv()) {
-    return { ok: false, error: "서버 설정이 완료되지 않았습니다." };
-  }
-  const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  const tenantId = tenantIdFromUser(user);
-  const role = roleFromUser(user);
-  if (!user || !tenantId || !role) {
-    return { ok: false, error: "로그인이 필요합니다." };
-  }
-  // service_role 경로라 RLS가 아닌 이 게이트가 유일한 강제 지점 — 회사 조정 반영
-  if (!(await canExecTenant("bulkImport", user))) {
-    return { ok: false, error: await deniedExec("bulkImport") };
-  }
-  const modules = await getTenantModules();
-  if (!modules.experts) {
-    return { ok: false, error: "전문가 모듈이 비활성화된 테넌트입니다." };
-  }
-  // 실제 전역 서류가 생기는 작업 — 연습모드에서는 막는다
-  if (await isPracticeMode()) {
-    return {
-      ok: false,
-      error: "연습모드에서는 파일 일괄 등록을 사용할 수 없습니다. 연습모드를 종료한 뒤 진행하세요.",
-    };
-  }
-  return { ok: true, tenantId, userId: user.id, role };
-}
+/** 게이트·업로드 규칙은 lib/experts/tenant-document-upload 공용 코어 (교체 패널과 같은 규칙) */
+const gate = gateTenantDocumentUpload;
 
 export type DocImportCandidate = {
   id: string;
@@ -234,7 +196,12 @@ export async function analyzeDocumentImport(
 }
 
 export type DocUploadResult =
-  | { ok: true; replaced: boolean }
+  | {
+      ok: true;
+      replaced: boolean;
+      /** PDF 자동 변환 — 대상 아님 / 바로 시도 / 서비스 미설정으로 대기 / DB 미적용 (2026-12-30) */
+      pdfConversion?: "none" | "queued" | "waiting_config" | "not_ready";
+    }
   | { ok: false; error: string };
 
 /** 2단계 — 확정된 한 건 업로드 (클라이언트가 파일별로 순차 호출) */
@@ -257,115 +224,25 @@ export async function uploadBulkExpertDocument(
   const fileName = readUploadFileName(formData, file);
 
   // 자사 관계 전문가만 (RLS 확인)
-  const supabase = createClient();
-  const { data: link } = await supabase
-    .from("expert_tenant_links")
-    .select("id, status")
-    .eq("expert_id", expertId)
-    .in("status", ["active", "pending"])
-    .limit(1)
-    .maybeSingle();
-  if (!link) {
+  if (!(await isLinkedExpert(expertId))) {
     return { ok: false, error: "자사 관계 전문가가 아닙니다." };
   }
 
-  const valid = validateDocumentFile(
-    file.type,
+  // 일괄 등록은 전문가 본인 등록분을 덮지 않는다 (덮어쓰기는 전문가 서류 화면의 교체 패널에서만, 확인 체크 필수)
+  const outcome = await uploadTenantExpertDocument({
+    expertId,
+    docType,
+    file,
     fileName,
-    file.size
-  );
-  if (!valid.ok) return { ok: false, error: valid.error };
-
-  const admin = createAdminClient();
-  // 같은 유형의 기존 서류 — 본인/타사 등록분이면 취소, 자사분이면 교체
-  const { data: prior } = await admin
-    .from("expert_documents")
-    .select("id, storage_path, uploaded_by_tenant_id")
-    .eq("expert_id", expertId)
-    .eq("document_type", docType)
-    .eq("status", "active");
-  for (const p of prior ?? []) {
-    if (p.uploaded_by_tenant_id === null) {
-      return {
-        ok: false,
-        error: "권한없음(이미 전문가가 등록) — 전문가 본인이 올린 서류는 덮을 수 없습니다.",
-      };
-    }
-    if (p.uploaded_by_tenant_id !== auth.tenantId) {
-      return {
-        ok: false,
-        error: "다른 기업이 등록한 서류가 있어 업로드할 수 없습니다.",
-      };
-    }
-  }
-
-  const path = `${expertId}/${docType}/${crypto.randomUUID()}.${valid.extension}`;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const { error: storageError } = await admin.storage
-    .from(EXPERT_DOCUMENT_BUCKET)
-    .upload(path, bytes, { contentType: valid.contentType });
-  if (storageError) {
-    return { ok: false, error: "파일 저장에 실패했습니다. 잠시 후 다시 시도하세요." };
-  }
-
-  const { data: inserted, error: insertError } = await admin
-    .from("expert_documents")
-    .insert({
-      expert_id: expertId,
-      document_type: docType,
-      storage_path: path,
-      file_name: fileName,
-      file_size_bytes: file.size,
-      mime_type: valid.contentType,
-      uploaded_by_tenant_id: auth.tenantId,
-    })
-    .select("id")
-    .single();
-  if (insertError || !inserted) {
-    await admin.storage.from(EXPERT_DOCUMENT_BUCKET).remove([path]);
-    return { ok: false, error: "서류 등록에 실패했습니다." };
-  }
-
-  // 자사가 올린 기존 파일은 교체 처리 (전문가 본인분은 위에서 걸렀다)
-  let replaced = false;
-  for (const p of prior ?? []) {
-    const { error: replaceError } = await admin
-      .from("expert_documents")
-      .update({ status: "replaced" })
-      .eq("id", p.id);
-    if (replaceError) {
-      // 새 파일은 이미 등록됨 — 이중 활성 상태를 숨기지 않고 알린다
-      return {
-        ok: false,
-        error: "새 파일은 등록됐지만 기존 파일 교체 처리에 실패했습니다. 다시 시도하거나 캐스트로그에 알려 주세요.",
-      };
-    }
-    replaced = true;
-  }
-
-  await admin.from("expert_document_history").insert({
-    document_id: inserted.id,
-    expert_id: expertId,
-    action: replaced ? "replaced" : "created",
-    actor_auth_user_id: auth.userId,
+    actor: { tenantId: auth.tenantId, userId: auth.userId, role: auth.role },
+    auditAction: "expert_document.bulk_upload",
   });
-  await admin.from("audit_logs").insert({
-    tenant_id: auth.tenantId,
-    actor_auth_user_id: auth.userId,
-    actor_role: auth.role,
-    action: "expert_document.bulk_upload",
-    resource_type: "expert_document",
-    resource_id: inserted.id,
-    after_data: { expert_id: expertId, document_type: docType, replaced },
-  });
-
-  // 이력서면 AI 이력 요약을 미리 만들어 둔다 (기획 2026-11-07) — 기다리지 않는다
-  if (docType === "resume") scheduleResumeSummary(inserted.id, null);
+  if (!outcome.ok) return { ok: false, error: outcome.error };
 
   revalidatePath("/[tenantSlug]/experts/import", "page");
-  // 전문가 서류 화면의 '이력서 대리 등록'(2026-11-11)도 이 액션을 쓴다
+  // 전문가 서류 화면의 '이력서·프로필 등록·교체' 패널도 같은 코어를 쓴다
   revalidatePath("/[tenantSlug]/experts/[expertId]/documents", "page");
-  return { ok: true, replaced };
+  return { ok: true, replaced: outcome.replaced, pdfConversion: outcome.pdfConversion };
 }
 
 export type DocStatusRow = {

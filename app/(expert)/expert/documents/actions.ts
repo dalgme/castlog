@@ -14,8 +14,15 @@ import {
   validateDocumentFile,
 } from "@/lib/experts/documents";
 import { CURRENT_TERMS_VERSION } from "@/lib/experts/schemas";
+import { isPdfConvertible, requestPdfConversion, type ConversionRequestOutcome } from "@/lib/experts/pdf-conversion";
 
-export type DocumentActionResult = { ok: true } | { ok: false; error: string };
+export type DocumentActionResult =
+  | {
+      ok: true;
+      /** 한글·오피스 파일의 PDF 자동 변환 요청 결과 (2026-12-30) — 대상 아니면 없음 */
+      pdfConversion?: ConversionRequestOutcome;
+    }
+  | { ok: false; error: string };
 
 /**
  * 전문가 서류 업로드 (본인만 — 설계문서 10.1)
@@ -138,8 +145,11 @@ export async function uploadExpertDocument(
   // 이력서면 AI 이력 요약을 미리 만들어 둔다 (기획 2026-11-07) — 기다리지 않고, 실패해도 버튼 클릭 때 다시 만든다
   if (documentType === "resume") scheduleResumeSummary(created.id, user);
 
+  // 한글·오피스 파일이면 PDF 자동 변환 요청 (기획 지시 2026-12-30) — 원본은 그대로 남고 PDF 가 새 서류로 올라온다
+  const pdfConversion = isPdfConvertible(fileName) ? await requestPdfConversion(created.id) : undefined;
+
   revalidatePath("/expert/documents");
-  return { ok: true };
+  return pdfConversion ? { ok: true, pdfConversion } : { ok: true };
 }
 
 /**

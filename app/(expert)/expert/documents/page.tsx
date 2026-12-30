@@ -6,6 +6,11 @@ import {
   SENSITIVE_DOCUMENT_TYPES,
   STANDARD_UPLOAD_DOCUMENT_TYPES,
 } from "@/lib/experts/documents";
+import {
+  describeConversion,
+  isPdfConverterConfigured,
+  loadConversionStates,
+} from "@/lib/experts/pdf-conversion";
 import { PortalHeader } from "@/components/expert/portal-header";
 import { PageIntro } from "@/components/expert/ui";
 import { MarkReadOnView } from "@/components/expert/mark-read-on-view";
@@ -89,6 +94,14 @@ export default async function ExpertDocumentsPage() {
   const activeDocs = new Map(
     (documents ?? []).map((d) => [d.document_type, d] as const)
   );
+
+  // PDF 자동 변환 상태 (2026-12-30) — 컬럼 미적용 DB 에서는 빈 맵
+  const converterConfigured = isPdfConverterConfigured();
+  const conversionStates = await loadConversionStates(
+    supabase,
+    (documents ?? []).map((d) => d.id)
+  );
+  const conversionOf = (docId: string) => describeConversion(conversionStates.get(docId), converterConfigured);
 
   // 자격증 사본 (다건) — 마이그레이션 미적용 DB에서는 조용히 빈 목록
   let certificateRows: CertificateRow[] = [];
@@ -215,6 +228,15 @@ export default async function ExpertDocumentsPage() {
                     <p className="mb-2 truncate text-xs text-muted-foreground">
                       {doc.file_name} ·{" "}
                       {new Date(doc.created_at).toLocaleDateString("ko-KR")} 등록
+                    </p>
+                  )}
+                  {doc && conversionOf(doc.id) && (
+                    <p
+                      className={`mb-2 text-xs ${
+                        conversionOf(doc.id)?.tone === "warn" ? "text-amber-700" : "text-muted-foreground"
+                      }`}
+                    >
+                      <span className="font-medium">{conversionOf(doc.id)?.label}</span> — {conversionOf(doc.id)?.detail}
                     </p>
                   )}
                   <DocumentUploadForm documentType={type} hasExisting={Boolean(doc)} />

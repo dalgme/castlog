@@ -33,7 +33,14 @@ export function DocumentUploadForm({
     startTransition(async () => {
       const result = await uploadExpertDocument(formData);
       if (result.ok) {
-        toast({ description: "서류가 업로드되었습니다." });
+        toast({
+          description:
+            result.pdfConversion === "queued"
+              ? "서류가 업로드되었습니다. 한글·오피스 파일이라 잠시 뒤 PDF 로 자동 변환됩니다."
+              : result.pdfConversion === "waiting_config"
+                ? "서류가 업로드되었습니다. 지금은 원본 형식으로 보관되며, PDF 변환 서비스가 연결되면 자동으로 PDF 가 만들어집니다."
+                : "서류가 업로드되었습니다.",
+        });
         setFileName(null);
         form.reset();
       } else {

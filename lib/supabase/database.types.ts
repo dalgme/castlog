@@ -3263,6 +3263,11 @@ export type Database = {
       }
       expert_documents: {
         Row: {
+          conversion_attempts: number
+          conversion_error: string | null
+          conversion_requested_at: string | null
+          conversion_status: string
+          converted_from_document_id: string | null
           created_at: string
           destroyed_at: string | null
           document_type: string
@@ -3277,6 +3282,11 @@ export type Database = {
           uploaded_by_tenant_id: string | null
         }
         Insert: {
+          conversion_attempts?: number
+          conversion_error?: string | null
+          conversion_requested_at?: string | null
+          conversion_status?: string
+          converted_from_document_id?: string | null
           created_at?: string
           destroyed_at?: string | null
           document_type: string
@@ -3291,6 +3301,11 @@ export type Database = {
           uploaded_by_tenant_id?: string | null
         }
         Update: {
+          conversion_attempts?: number
+          conversion_error?: string | null
+          conversion_requested_at?: string | null
+          conversion_status?: string
+          converted_from_document_id?: string | null
           created_at?: string
           destroyed_at?: string | null
           document_type?: string
@@ -3305,6 +3320,13 @@ export type Database = {
           uploaded_by_tenant_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "expert_documents_converted_from_document_id_fkey"
+            columns: ["converted_from_document_id"]
+            isOneToOne: false
+            referencedRelation: "expert_documents"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "expert_documents_expert_id_fkey"
             columns: ["expert_id"]
